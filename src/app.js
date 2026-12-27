@@ -1,6 +1,7 @@
 // app.js — 가족 카드방 메인 컨트롤러 (로비 · 지갑 · 게임 진행 · 온라인 방 · 결과 정산)
 import { esc, fmt, uid, timeAgo, BOT_PROFILES, logHtml } from './core.js';
 import { toast, showModal, closeAllModals } from './ui.js';
+import * as audio from './audio.js';
 import * as wallet from './wallet.js';
 import { GAMES, GAME_BY_ID } from './games/index.js';
 import { qrSVG } from './qr.js';
@@ -95,10 +96,12 @@ function onlineWins(pid) { return (S.online && S.online.wins && S.online.wins[pi
 // ============================================================
 function renderTopbar() {
   const acc = wallet.getActive();
+  const muted = audio.isMuted();
   const bar = $('#topbar');
   bar.innerHTML = `
     <button class="brand" data-top="home"><span class="brand-emoji">🃏</span><span class="brand-name">가족 카드방</span></button>
     <div class="top-right">
+      <button class="sound-btn" data-top="sound" aria-label="${muted ? '효과음 켜기' : '효과음 끄기'}" title="${muted ? '효과음 꺼짐' : '효과음 켜짐'}">${muted ? '🔇' : '🔊'}</button>
       <button class="coin-chip" data-top="wallet" aria-label="지갑 열기">
         <span class="coin-av">${acc ? esc(acc.emoji) : '🙂'}</span>
         <span class="coin-txt"><b>${acc ? esc(acc.name) : '손님'}</b><i>🪙 ${acc ? fmt(acc.balance) : 0}</i></span>
@@ -109,6 +112,12 @@ function renderTopbar() {
     const t = e.target.closest('[data-top]');
     if (!t) return;
     if (t.dataset.top === 'wallet') openWalletModal();
+    else if (t.dataset.top === 'sound') {
+      const nowMuted = audio.toggleMuted();
+      renderTopbar();
+      if (!nowMuted) audio.play('bonus');
+      toast(nowMuted ? '🔇 효과음을 껐어요' : '🔊 효과음을 켰어요', 'info', 1400);
+    }
     else if (t.dataset.top === 'home') { if (S.screen === 'game') confirmBackToLobby(); else if (S.tab !== (S.mode === 'local' ? 'local' : 'online')) { S.tab = S.mode === 'local' ? 'local' : 'online'; renderLobby(); } }
   };
 }
@@ -201,7 +210,8 @@ function onlineRoomHtml() {
         <input id="join-code-input" type="text" maxlength="6" placeholder="방 코드 6자리 (예: ABC234)" autocapitalize="characters" autocomplete="off">
         <button class="btn btn-sage" data-lobby="online-join">참여</button>
       </div>
-      <div class="hint-box">💡 같은 Wi-Fi면 아주 잘 돼요. 인터넷만 되면 다른 곳에서도 연결돼요. (무료 WebRTC 방식이라 이동통신사 NAT 환경에선 연결이 안 될 수 있어요 — 그땐 한 기기 모드로!)</div>`;
+      <div class="hint-box">💡 같은 Wi-Fi면 아주 잘 돼요. 인터넷만 되면 다른 곳에서도 연결돼요. (무료 WebRTC 방식이라 이동통신사 NAT 환경에선 연결이 안 될 수 있어요 — 그땐 한 기기 모드로!)</div>
+      ${savedRoomBannerHtml()}`;
   }
   const o = S.online;
   const isHost = S.mode === 'host';
@@ -210,7 +220,7 @@ function onlineRoomHtml() {
     const w = onlineWins(p.id);
     return `<div class="seat-row ${p.connected === false ? 'out' : ''}">
       <span class="seat-av">${esc(p.emoji)}</span>
-      <span class="seat-info"><b>${esc(p.name)}${(o.bankerId || 'host') === p.id ? ' <span class="banker-badge" title="은행장">🏦</span>' : ''}</b>${p.isHost ? ' <span class="mini-tag">방장</span>' : ''}${p.isBot ? ' <span class="mini-tag">AI 봇</span>' : ''}${p.id === o.meId ? ' <span class="mini-tag me">나</span>' : ''}
+      <span class="seat-info"><span class="seat-name-row"><b>${esc(p.name)}</b>${(o.bankerId || 'host') === p.id ? ' <span class="banker-badge" title="은행장">🏦</span>' : ''}${p.isHost ? '<span class="mini-tag">방장</span>' : ''}${p.isBot ? '<span class="mini-tag">AI 봇</span>' : ''}${p.id === o.meId ? '<span class="mini-tag me">나</span>' : ''}</span>
         <i>${p.handle ? '@' + esc(p.handle) + ' · ' : ''}🪙 ${fmt(p.coins ?? 0)}${w.total ? ` · 🏆 ${w.total}승` : ''}</i></span>
       ${isHost && p.isBot ? `<button class="icon-btn" data-lobby="bot-remove" data-id="${p.id}" aria-label="봇 빼기">✕</button>` : `<span class="seat-coins">${p.isHost ? '👑' : p.isBot ? '🤖' : '📱'}</span>`}
     </div>`;
@@ -218,8 +228,8 @@ function onlineRoomHtml() {
   return `
     <div class="panel-title"><span>🌐 온라인 방 ${isHost ? '(내가 방장)' : '(참여 중)'}</span><small>${o.players.length}/6명</small></div>
     <div class="room-code-box">
-      <div class="rc-label">방 코드</div>
-      <div class="rc-code">${o.code.split('').map((c) => `<span>${c}</span>`).join('')}</div>
+      <div class="rc-label">방 코드 <small>(탭하면 코드만 복사)</small></div>
+      <button type="button" class="rc-code rc-copy" data-lobby="copy-code" aria-label="방 코드 ${esc(o.code)} 복사" title="탭해서 방 코드만 복사">${o.code.split('').map((c) => `<span>${c}</span>`).join('')}</button>
       <div class="btn-row">
         <button class="btn btn-primary sm" data-lobby="copy-link">📋 링크 복사</button>
         <button class="btn btn-sage sm" data-lobby="share-link">💬 카톡으로 공유</button>
@@ -235,6 +245,7 @@ function onlineRoomHtml() {
         <button class="btn btn-peach" data-lobby="bonus">👑 방장 보너스</button>
       </div>` : `<div class="hint-box">💡 ${S.session && S.screen === 'game' ? '' : '방장님이 게임을 고르면 자동으로 시작돼요!'}</div>`}
     <div class="room-foot">
+      <button class="btn btn-ghost" data-lobby="banker">🏦 은행장 · 잔액 수정</button>
       <button class="btn btn-ghost" data-lobby="wallet">💰 지갑 · 코인 나누기</button>
       <button class="btn btn-ghost danger" data-lobby="leave-room">🚪 ${isHost ? '방 닫기' : '방 나가기'}</button>
     </div>`;
@@ -242,6 +253,15 @@ function onlineRoomHtml() {
 
 function roomLink(code) {
   return `${location.origin}${location.pathname}?room=${code}`;
+}
+function savedRoomBannerHtml() {
+  const sr = loadSavedRoom();
+  if (!sr) return '';
+  return `<div class="hint-box good">🔁 이전에 들어와 있던 방 <b>${esc(sr.code)}</b>${sr.role === 'host' ? ' (내가 방장)' : ''}이(가) 있어요. <button type="button" class="btn btn-peach sm" data-lobby="restore-room">이전 방으로 복귀</button></div>`;
+}
+// 초대 메시지: 방 코드 + 링크를 함께 복사/공유 (#14)
+function roomInviteText(code) {
+  return `🃏 가족 카드방 초대!\n방 코드: ${code}\n👉 ${roomLink(code)}`;
 }
 
 function onLobbyClick(e) {
@@ -256,10 +276,13 @@ function onLobbyClick(e) {
   else if (cmd === 'bot-remove') { if (S.mode === 'host' && S.online) { S.online.players = S.online.players.filter((p) => p.id !== t.dataset.id); broadcastRoom(); renderLobby(); } }
   else if (cmd === 'seat-remove') { S.local.seats = S.local.seats.filter((s) => s.id !== t.dataset.id); saveLocal(); renderLobby(); }
   else if (cmd === 'wallet') openWalletModal();
+  else if (cmd === 'banker') { openWalletModal(); tryOpenBankerTab(); }
   else if (cmd === 'online-create') createOnlineRoom();
   else if (cmd === 'online-join') { const inp = $('#join-code-input'); const code = (inp ? inp.value : '').toUpperCase().replace(/[^A-Z0-9]/g, ''); if (code.length !== 6) { toast('방 코드 6자리를 입력해 주세요', 'warn'); return; } joinOnlineRoom(code); }
-  else if (cmd === 'copy-link') copyText(roomLink(S.online.code), '초대 링크를 복사했어요! 카톡에 붙여넣으세요 📋');
-  else if (cmd === 'share-link') shareLink(roomLink(S.online.code));
+  else if (cmd === 'copy-link') copyText(roomInviteText(S.online.code), '초대 메시지(방 코드+링크)를 복사했어요! 카톡에 붙여넣으세요 📋');
+  else if (cmd === 'share-link') shareLink(roomInviteText(S.online.code));
+  else if (cmd === 'copy-code') { copyText(S.online.code, `방 코드 복사 완료! (${S.online.code})`); audio.play('coin', 0); }
+  else if (cmd === 'restore-room') { const sr = loadSavedRoom(); if (sr) restoreSavedRoom(sr); }
   else if (cmd === 'bonus') openBonusModal();
   else if (cmd === 'leave-room') modalConfirm({ title: S.mode === 'host' ? '방을 닫을까요?' : '방에서 나갈까요?', text: S.mode === 'host' ? '들어와 있는 가족들의 연결이 끊겨요.' : '다시 들어오려면 방 코드가 필요해요.', okLabel: S.mode === 'host' ? '방 닫기' : '나가기', onOk: () => leaveOnlineRoom() });
 }
@@ -277,10 +300,9 @@ function fallbackCopy(text, done) {
   try { document.execCommand('copy'); done(); } catch (e) { toast('복사가 안 됐어요. 길게 눌러 복사해 주세요.', 'warn'); }
   ta.remove();
 }
-function shareLink(link) {
-  const text = `🃏 가족 카드방에 초대해요! 아래 링크를 누르면 바로 들어와요.\n${link}`;
+function shareLink(text) {
   if (navigator.share) {
-    navigator.share({ title: '가족 카드방 초대', text }).catch(() => { /* 취소 */ });
+    navigator.share({ title: '🃏 가족 카드방 초대!', text }).catch(() => { /* 취소 */ });
   } else copyText(text, '초대 문구를 복사했어요! 카톡에 붙여넣으세요 📋');
 }
 
@@ -298,6 +320,49 @@ function hostProfile() {
   return { id: 'host', name: a ? a.name : '방장', emoji: a ? a.emoji : '👑', handle: a ? a.handle : '', coins: a ? a.balance : 0, isHost: true, isBot: false, connected: true };
 }
 
+// ---------- 온라인 방 기억 (#16): 탭을 잠시 비우거나 새로고침해도 그 방으로 돌아온다 ----------
+const ROOM_KEY = 'fcr_active_room_v1';
+const PEER_KEY = 'fcr_client_peer_v1';
+function loadSavedRoom() {
+  try {
+    const r = JSON.parse(localStorage.getItem(ROOM_KEY) || 'null');
+    if (r && r.code && (Date.now() - (r.updatedAt || 0)) < 24 * 3600 * 1000) return r;
+  } catch (e) { /* ignore */ }
+  return null;
+}
+function saveRoom(patch) {
+  try {
+    const cur = loadSavedRoom() || {};
+    localStorage.setItem(ROOM_KEY, JSON.stringify({ ...cur, ...patch, updatedAt: Date.now() }));
+  } catch (e) { /* ignore */ }
+}
+function clearSavedRoom() { try { localStorage.removeItem(ROOM_KEY); } catch (e) { /* ignore */ } }
+// 게스트의 PeerJS 아이디를 기기에 고정 저장 → 새로고침·재접속해도 같은 자리(playerId)로 복귀
+function clientPeerId() {
+  let id = null;
+  try { id = localStorage.getItem(PEER_KEY); } catch (e) { /* ignore */ }
+  if (!id) {
+    id = 'fcrg-' + uid(10).toLowerCase();
+    try { localStorage.setItem(PEER_KEY, id); } catch (e) { /* ignore */ }
+  }
+  return id;
+}
+function guestHandlers() {
+  return {
+    onData: onGuestData,
+    onClose: () => onGuestConnClosed(),
+    onError: (err) => toast(describeNetError(err), 'warn', 4000),
+  };
+}
+function saveHostRoomSnap() {
+  if (S.mode !== 'host' || !S.online) return;
+  const a = wallet.getActive();
+  saveRoom({
+    code: S.online.code, role: 'host', name: a ? a.name : '방장', avatar: a ? a.emoji : '👑', handle: a ? a.handle : '',
+    snapshot: { players: S.online.players, wins: S.online.wins, bankerId: S.online.bankerId || 'host' },
+  });
+}
+
 async function createOnlineRoom() {
   let acc = wallet.getActive();
   if (!acc) { openAccountForm(null, { first: true, onDone: () => createOnlineRoom() }); return; }
@@ -311,6 +376,7 @@ async function createOnlineRoom() {
       S.online = { code, hostApi: api, guestApi: null, meId: 'host', players: [hostProfile()], wins: {}, bankerId: 'host' };
       S.mode = 'host'; S.tab = 'online'; S.session = null;
       updateURL(code);
+      saveHostRoomSnap();
       closeLoading();
       renderLobby();
       toast('🌐 방이 만들어졌어요! 링크를 가족에게 보내세요 🎉', 'good', 3200);
@@ -332,11 +398,13 @@ async function joinOnlineRoom(code) {
   if (!acc) { openAccountForm(null, { first: true, onDone: () => joinOnlineRoom(code) }); return; }
   showLoading('방에 들어가는 중…');
   try {
-    const api = await joinRoom(code, {
-      onData: onGuestData,
-      onClose: () => { toast('방장과 연결이 끊겼어요. 다시 들어와 주세요.', 'warn', 4000); leaveOnlineRoom(true); },
-      onError: (err) => toast(describeNetError(err), 'warn', 4000),
-    });
+    let api;
+    try { api = await joinRoom(code, guestHandlers(), { peerId: clientPeerId() }); }
+    catch (e1) {
+      // 같은 기기 아이디가 이미 쓰이는 경우(옛 연결 남음) → 새 아이디로라도 들어간다
+      if (String(e1 && (e1.type || e1.code)) === 'unavailable-id') api = await joinRoom(code, guestHandlers(), {});
+      else throw e1;
+    }
     S.online = { code, hostApi: null, guestApi: api, meId: null, players: [], wins: {}, bankerId: 'host' };
     S.mode = 'guest'; S.tab = 'online'; S.session = null;
     const a = wallet.getActive();
@@ -349,6 +417,80 @@ async function joinOnlineRoom(code) {
   }
 }
 
+// 손님 연결이 알 수 없이 끊졌을 때(탭 전환·잠자기 등) → 방에 남아 자동 재접속
+async function onGuestConnClosed() {
+  const o = S.online;
+  if (S.mode !== 'guest' || !o || o.leaving || o.reconnecting) return;
+  o.reconnecting = true;
+  const code = o.code;
+  toast(`🔁 방 ${code}에 다시 연결 중…`, 'info', 2600);
+  try { if (o.guestApi) o.guestApi.destroy(); } catch (e) { /* ignore */ }
+  let ok = false;
+  for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, 1200 * attempt));
+    if (S.online !== o || S.mode !== 'guest' || o.leaving) { o.reconnecting = false; return; }
+    try {
+      let api;
+      try { api = await joinRoom(code, guestHandlers(), { peerId: clientPeerId() }); }
+      catch (e1) { if (String(e1 && (e1.type || e1.code)) === 'unavailable-id') api = await joinRoom(code, guestHandlers(), {}); else throw e1; }
+      o.guestApi = api;
+      const a = wallet.getActive();
+      api.send({ t: 'hello', profile: { handle: a.handle, name: a.name, emoji: a.emoji, balance: a.balance } });
+      ok = true;
+    } catch (e) { /* 다음 시도 */ }
+  }
+  o.reconnecting = false;
+  if (ok) toast(`✅ 방 ${code}에 다시 연결됐어요!`, 'good', 2400);
+  else { toast('방장과의 연결이 끊겼어요. 로비의 🔁 이전 방으로 복귀 버튼을 눌러 다시 들어와 주세요.', 'warn', 4500); renderLobby(); }
+}
+
+// 앱을 새로 열었을 때 저장된 방으로 자동 복귀 (#16)
+async function restoreSavedRoom(saved) {
+  if (!saved) return;
+  if (saved.role === 'host') {
+    if (S.mode === 'host' && S.online) return;
+    showLoading(`이전 방 ${saved.code} 다시 여는 중…`);
+    let api = null;
+    for (let attempt = 0; attempt < 3 && !api; attempt++) {
+      try { api = await startHost(saved.code, { onData: onHostData, onLeave: onGuestLeave, onError: (err) => toast(describeNetError(err), 'warn', 4000) }); }
+      catch (err) {
+        if (String(err && (err.type || err.code)) === 'unavailable-id') { await new Promise((r) => setTimeout(r, 900 * (attempt + 1))); continue; }
+        closeLoading(); toast(describeNetError(err), 'warn', 4000); return;
+      }
+    }
+    closeLoading();
+    if (!api) return;
+    const hp = hostProfile();
+    const snap = saved.snapshot || {};
+    const players = (Array.isArray(snap.players) ? snap.players : []).map((p) => (p.id === 'host' ? { ...hp, isHost: true, isBot: false, connected: true } : { ...p, connected: false }));
+    if (!players.some((p) => p.id === 'host')) players.unshift(hp);
+    S.online = { code: saved.code, hostApi: api, guestApi: null, meId: 'host', players, wins: snap.wins || {}, bankerId: snap.bankerId || 'host' };
+    S.mode = 'host'; S.tab = 'online'; S.session = null; S.screen = 'lobby';
+    updateURL(saved.code);
+    saveHostRoomSnap();
+    renderLobby();
+    toast(`🔁 이전 방 ${saved.code}을 다시 열었어요! 가족이 돌아오면 자동으로 복귀해요`, 'good', 3400);
+    return;
+  }
+  if (saved.role === 'guest') {
+    if (S.mode === 'guest' && S.online) return;
+    showLoading(`방 ${saved.code}에 다시 연결 중…`);
+    try {
+      let api;
+      try { api = await joinRoom(saved.code, guestHandlers(), { peerId: saved.peerId || clientPeerId() }); }
+      catch (e1) { if (String(e1 && (e1.type || e1.code)) === 'unavailable-id') api = await joinRoom(saved.code, guestHandlers(), {}); else throw e1; }
+      S.online = { code: saved.code, hostApi: null, guestApi: api, meId: null, players: [], wins: {}, bankerId: 'host' };
+      S.mode = 'guest'; S.tab = 'online'; S.session = null; S.screen = 'lobby';
+      const a = wallet.getActive();
+      api.send({ t: 'hello', profile: { handle: a.handle, name: a.name, emoji: a.emoji, balance: a.balance } });
+      setTimeout(() => { if (S.mode === 'guest' && S.online && !S.online.meId) { closeLoading(); toast('방장이 아직 방을 다시 열지 않았어요. 잠시 뒤 로비의 🔁 이전 방으로 복귀를 눌러 주세요.', 'warn', 4200); } }, 8000);
+    } catch (err) {
+      closeLoading();
+      toast('이전 방에 자동으로 다시 들어가지 못했어요. 로비의 🔁 이전 방으로 복귀 버튼을 눌러 주세요.', 'warn', 4200);
+    }
+  }
+}
+
 function publicRoom() {
   return {
     code: S.online.code, players: S.online.players, wins: S.online.wins,
@@ -358,6 +500,7 @@ function publicRoom() {
 }
 function broadcastRoom() {
   if (S.mode === 'host' && S.online && S.online.hostApi) S.online.hostApi.broadcast({ t: 'room', room: publicRoom() });
+  if (S.mode === 'host') saveHostRoomSnap();
 }
 function applyRoom(room) {
   if (!room) return;
@@ -372,10 +515,13 @@ function clearRoomParam() { try { history.replaceState(null, '', location.pathna
 
 function leaveOnlineRoom(silent = false) {
   const o = S.online;
+  clearSavedRoom();   // 방을 직접 나갈 때만 저장된 방 정보를 지운다 (#16)
   if (o) {
+    o.leaving = true;
     try {
       if (S.mode === 'host' && o.hostApi) {
         if (S.session) o.hostApi.broadcast({ t: 'lobby' });
+        o.hostApi.broadcast({ t: 'roomClosed' });
         o.hostApi.broadcast({ t: 'toast', text: '🚪 방장이 방을 닫았어요', kind: 'warn' });
         const api = o.hostApi; setTimeout(() => { try { api.destroy(); } catch (e) { /* ignore */ } }, 300);
       } else if (S.mode === 'guest' && o.guestApi) {
@@ -410,8 +556,10 @@ function onHostData(peerId, msg) {
     }
     S.online.hostApi.send(peerId, { t: 'welcome', you: { id: peerId }, room: publicRoom() });
     broadcastRoom();
-    S.online.hostApi.broadcast({ t: 'toast', text: `👋 ${p.name} 님이 방에 들어왔어요!`, kind: 'good' });
     toast(`👋 ${p.name} 님이 방에 들어왔어요!`, 'good');
+    S.online.hostApi.broadcast({ t: 'toast', text: `👋 ${p.name} 님이 방에 들어왔어요!`, kind: 'good' });
+    // 돌아온 손님에게 진행 중인 게임 화면을 다시 보내 준다
+    if (S.session && S.screen === 'game' && S.session.state) { try { hostSync(S.session); } catch (e) { /* ignore */ } }
     if (S.screen === 'lobby') renderLobby();
     return;
   }
@@ -436,10 +584,25 @@ function onHostData(peerId, msg) {
     if (s && s.state && s.state.phase === 'done') startGame(s.gameId, s.opts, { rematch: true });
     return;
   }
-  if (msg.t === 'leave') onGuestLeave(peerId);
+  if (msg.t === 'leave') onGuestRemove(peerId);
 }
 
+// 손님 연결이 잠깐 끊긴 경우(탭 전환·잠자기) — 자리는 지우지 않고 '연결 끊김' 상태로 남긴다
 function onGuestLeave(peerId) {
+  if (!S.online) return;
+  const p = S.online.players.find((x) => x.id === peerId);
+  if (!p) return;
+  p.connected = false;
+  toast(`📴 ${p.name} 님 연결이 잠시 끊겼어요 — 돌아오면 그 자리로 복귀해요`, 'info');
+  broadcastRoom();
+  if (S.screen === 'lobby') renderLobby();
+  const s = S.session;
+  if (s && s.state && s.state.phase !== 'done' && s.game.actorId(s.state) === peerId) {
+    try { const a = s.game.bot(s.state); if (a) { s.game.action(s.state, peerId, a); hostSync(s); } } catch (err) { console.error(err); }
+  }
+}
+// 손님이 직접 '방 나가기'를 눌렀을 때만 자리를 지운다
+function onGuestRemove(peerId) {
   if (!S.online) return;
   const p = S.online.players.find((x) => x.id === peerId);
   if (!p) return;
@@ -487,12 +650,20 @@ function onGuestData(msg) {
     if (msg.full) { toast('방이 가득 찼어요 (최대 6명)', 'warn', 3500); leaveOnlineRoom(true); return; }
     S.online.meId = msg.you.id;
     applyRoom(msg.room);
+    const a = wallet.getActive();
+    saveRoom({ code: S.online.code, role: 'guest', playerId: msg.you.id, peerId: (S.online.guestApi && S.online.guestApi.myPeerId) || clientPeerId(), name: a ? a.name : '', avatar: a ? a.emoji : '', handle: a ? a.handle : '' });
     closeLoading();
     toast('🌐 방에 들어왔어요! 방장이 게임을 고르면 시작해요', 'good', 3000);
     renderLobby();
     return;
   }
   if (msg.t === 'room') { applyRoom(msg.room); if (S.screen === 'lobby') renderLobby(); return; }
+  if (msg.t === 'roomClosed') {
+    toast('🚪 방장이 방을 닫았어요', 'warn', 3500);
+    if (S.online) S.online.leaving = true;
+    leaveOnlineRoom(true);
+    return;
+  }
   if (msg.t === 'toast') { toast(msg.text || '', msg.kind || 'info', 3200); return; }
   if (msg.t === 'receive') { guestHandleReceive(msg); return; }
   if (msg.t === 'game') { onGuestGame(msg); return; }
@@ -537,7 +708,7 @@ function openWalletModal() {
     const t = e.target.closest('[data-w]'); if (!t || t.disabled) return;
     const cmd = t.dataset.w;
     if (cmd === 'tab-wallet') { walletTab = 'wallet'; renderWalletBody(); }
-    else if (cmd === 'tab-banker') tryOpenBankerTab();
+    else if (cmd === 'tab-banker' || cmd === 'banker') tryOpenBankerTab();
     else if (cmd === 'transfer') openTransferModal();
     else if (cmd === 'refill') doRefill();
     else if (cmd === 'backup') openBackupModal();
@@ -597,9 +768,10 @@ function renderWalletBody() {
     <div class="wh-note">가상 코인입니다 · 이 기기의 브라우저(localStorage)에만 저장돼요 — 서버 없음</div>
     <div class="wh-actions">
       <button class="btn btn-primary" data-w="transfer">💸 코인 보내기</button>
+      <button class="btn btn-peach" data-w="banker">🏦 은행장 · 잔액 수정</button>
       <button class="btn btn-sage" data-w="refill" ${wallet.canRefill(acc.id) ? '' : 'disabled'}>🎁 무료 리필 +${fmt(wallet.REFILL_AMOUNT)}</button>
       <button class="btn btn-ghost" data-w="backup">🔑 백업/복원 코드</button>
-      <button class="btn btn-ghost" data-w="newacc">＋ 새 가족 아이디</button>
+      <button class="btn btn-ghost" data-w="newacc">＋ 새 가족 아이디 / 로그인</button>
     </div>
     ${wallet.canRefill(acc.id)
       ? '<div class="hint-box good">🎁 잔액이 10,000코인 미만이에요! 무료 리필(+50,000코인)을 받을 수 있어요.</div>'
@@ -708,12 +880,12 @@ function bankerPanelHtml() {
       </div>
     </section>
     <section class="bank-card">
-      <h4>✏️ 잔액 직접 맞추기 <small>실제 정산 금액으로 정확히</small></h4>
+      <h4>✏️ 잔액 수정 <small>가족 누구든(은행장 본인 포함) 원하는 잔액으로 정확히</small></h4>
       <div class="bank-fields">
         <select id="bk-set-target">${opts(members)}</select>
         <input id="bk-set-amt" type="number" inputmode="numeric" min="0" step="100" placeholder="바꿀 잔액 (코인)">
-        <button type="button" class="btn btn-ghost" data-bk="adjust" ${dis}>✏️ 이 잔액으로 맞추기</button>
-        <div class="bank-note">기록은 ‘은행장 조정’으로 남아요.</div>
+        <button type="button" class="btn btn-primary" data-bk="adjust" ${dis}>✏️ 이 잔액으로 수정</button>
+        <div class="bank-note">기록은 ‘은행장 조정’으로 남아요. 온라인 방에서는 모든 폰에 바로 반영돼요.</div>
       </div>
     </section>
     <section class="bank-card">
@@ -885,7 +1057,7 @@ function handleBankClick(bt) {
         const r = wallet.bankReset(op.amount, '새 판 초기화');
         msg = `🔄 새 판 초기화! 모두 ${fmt(op.amount)}코인으로 (${r.count}명 변경)`;
       }
-      if (msg) toast(msg, 'good', 3200);
+      if (msg) { toast(msg, 'good', 3200); audio.play(op.kind === 'reclaim' ? 'coin' : 'coinrain', 0); }
       renderTopbar(); renderWalletBody(); renderLobbySafe();
       return;
     }
@@ -926,6 +1098,7 @@ function doRefill() {
   const r = wallet.claimRefill(acc.id);
   if (!r.ok) { toast(r.error, 'warn'); return; }
   toast(`🎁 무료 리필 +${fmt(r.amount)}코인 도착!`, 'good');
+  audio.play('coinrain', 0);
   sendBalanceToHost();
   renderTopbar(); renderWalletBody(); renderLobbySafe();
 }
@@ -950,6 +1123,7 @@ function openAccountForm(existingId = null, opts = {}) {
     <label class="fld"><span>아이디 (한글·영문·숫자 2~12자)</span><input id="af-handle" type="text" maxlength="12" placeholder="예: 아빠, choi" value="${existing ? esc(existing.handle) : ''}"></label>
     <div class="fld"><span>프로필 이모지</span><div class="emoji-grid" id="af-emojis">${wallet.AVATARS.map((e) => `<button type="button" class="emoji-btn ${e === emoji ? 'sel' : ''}" data-emoji="${e}">${e}</button>`).join('')}</div></div>
     <label class="fld"><span>${existing ? 'PIN 4자리 (비우면 PIN 없음)' : 'PIN 4자리 (선택 · 코인 지출 보호)'}</span><input id="af-pin" type="password" inputmode="numeric" maxlength="4" placeholder="예: 1234" value="${existing ? esc(existing.pin || '') : ''}"></label>
+    ${existing ? '' : '<div class="modal-note">🔑 이미 만든 아이디가 있으면 그 아이디와 PIN 4자리만 맞추면 그 계정(코인·기록·은행장) 그대로 이어서 써요.</div>'}
     <div class="form-err" id="af-err"></div>
     <div class="btn-row"><button type="button" class="btn btn-ghost" data-af="cancel">취소</button><button type="button" class="btn btn-primary big" data-af="save">${existing ? '저장' : '만들기'}</button></div>
     ${opts.first ? '<button type="button" class="link-btn" data-af="skip">건너뛰고 둘러보기</button>' : ''}`;
@@ -978,15 +1152,41 @@ function openAccountForm(existingId = null, opts = {}) {
     const handle = m.body.querySelector('#af-handle').value.trim().replace(/^@/, '');
     const pin = m.body.querySelector('#af-pin').value.trim();
     const errEl = m.body.querySelector('#af-err');
+    if (existing) {
+      if (!name) { errEl.textContent = '이름을 입력해 주세요.'; return; }
+      const res = wallet.updateAccount(existing.id, { name, handle, emoji, pin });
+      if (!res.ok) { errEl.textContent = res.error; return; }
+      opts._done = true;
+      m.close();
+      toast('✏️ 프로필을 저장했어요 (코인·기록·은행장 그대로)', 'good', 2600);
+      renderTopbar();
+      if (S.screen === 'lobby') renderLobby();
+      opts.onDone && opts.onDone(res.account);
+      return;
+    }
+    // 이미 있는 아이디 → 새 계정을 만들지 않고 PIN 4자리만 맞추면 그 계정으로 로그인 (#15)
+    if (wallet.findByHandle(handle)) {
+      const lg = wallet.loginAccount(handle, pin);
+      if (!lg.ok) { errEl.textContent = lg.error; return; }
+      wallet.setActive(lg.account.id);
+      ensureSeatForActive();
+      opts._done = true;
+      m.close();
+      audio.play('coin', 0);
+      toast(`🔑 @${lg.account.handle} 계정으로 로그인! 🪙 ${fmt(lg.account.balance)}코인 · 기록 그대로 이어서 써요`, 'good', 3200);
+      renderTopbar();
+      if (S.screen === 'lobby') renderLobby();
+      opts.onDone && opts.onDone(lg.account);
+      return;
+    }
     if (!name) { errEl.textContent = '이름을 입력해 주세요.'; return; }
     let res;
-    if (existing) res = wallet.updateAccount(existing.id, { name, handle, emoji, pin });
-    else res = wallet.createAccount({ handle, name, emoji, pin });
+    res = wallet.createAccount({ handle, name, emoji, pin });
     if (!res.ok) { errEl.textContent = res.error; return; }
     opts._done = true;
-    if (!existing) wallet.setActive(res.account.id);
+    wallet.setActive(res.account.id);
     m.close();
-    toast(existing ? '✏️ 아이디를 저장했어요' : `🎉 @${res.account.handle} 아이디 완성! 기본 ${fmt(wallet.START_BALANCE)}코인 지급!`, 'good', 3000);
+    toast(`🎉 @${res.account.handle} 아이디 완성! 기본 ${fmt(wallet.START_BALANCE)}코인 지급!`, 'good', 3000);
     renderTopbar();
     if (S.screen === 'lobby') renderLobby();
     opts.onDone && opts.onDone(res.account);
@@ -1095,6 +1295,7 @@ function openTransferModal(presetTo = null) {
       if (!res.ok) { err.textContent = res.error || '보내지 못했어요.'; return; }
       m.close();
       toast(`💸 ${r.name}님에게 ${fmt(amount)}코인을 보냈어요!${memo ? ` (“${memo}”)` : ''}`, 'good', 3000);
+      audio.play('coin', 0);
       renderTopbar(); renderWalletBody(); renderLobbySafe();
     };
     if (curAcc.pin) modalPin([{ id: curAcc.id, name: curAcc.name }], doSend); else doSend();
@@ -1194,6 +1395,7 @@ function grantBonus(targets, amount) {
     names.push(p.name);
   }
   const text = `👑 방장 보너스! ${names.join(', ')} +${fmt(amount)}코인`;
+  audio.play('coinrain', 0);
   S.online.hostApi.broadcast({ t: 'toast', text, kind: 'good' });
   toast(text, 'good', 3200);
   broadcastRoom(); renderTopbar(); renderLobbySafe(); renderWalletBody();
@@ -1369,9 +1571,10 @@ function startGame(gameId, opts = {}, meta = {}) {
   catch (err) { console.error(err); toast('게임을 시작하지 못했어요: ' + err.message, 'warn', 4000); return; }
   const s = {
     sid: ++sidSeq, gameId, game, opts: { ...opts }, round, state, view: null,
-    viewerId: null, unveiledId: null, resultApplied: false, resultModalShown: false, botTimer: null,
+    viewerId: null, unveiledId: null, resultApplied: false, resultModalShown: false, botTimer: null, sfxSeq: -1,
   };
   S.session = s; S.screen = 'game'; S.curtain = false;
+  audio.play('shuffle', 0);
   closeAllModals();
   if (S.mode === 'local') localSync();
   else if (S.mode === 'host') hostSync(s);
@@ -1555,7 +1758,7 @@ function onGuestGame(msg) {
   if (!game || !S.online) return;
   let s = S.session;
   if (!s || s.sid !== msg.sid) {
-    s = { sid: msg.sid, gameId: msg.gameId, game, opts: msg.opts || {}, round: 0, state: null, view: msg.view, viewerId: msg.view ? msg.view.me : null, resultApplied: false, resultModalShown: false, botTimer: null };
+    s = { sid: msg.sid, gameId: msg.gameId, game, opts: msg.opts || {}, round: 0, state: null, view: msg.view, viewerId: msg.view ? msg.view.me : null, resultApplied: false, resultModalShown: false, botTimer: null, sfxSeq: -1 };
     S.session = s; S.screen = 'game'; S.curtain = false; S.tab = 'online';
     closeAllModals();
   }
@@ -1617,6 +1820,136 @@ function curtainHtml(s) {
   </div>`;
 }
 
+// ── 효과음 (#1·#7): 게임 엔진이 기록한 효과음(고스톱 view.sfx) 또는 직전 뷰와의 차이로 합성음·진동을 재생한다 ──
+const SFX_PRIORITY = ['win', 'ppeok', 'special', 'match', 'slap', 'flip', 'bonus', 'go', 'stop', 'prompt', 'naga'];
+const SFX_GENERIC_VIB = ['win', 'coinrain', 'joker', 'ppeok', 'wrong', 'alert', 'special', 'ding', 'match', 'attack', 'streak', 'deal', 'draw', 'chip', 'coin', 'fold', 'slap', 'flip', 'tap'];
+function emitSfx(evs, vibList) {
+  if (!evs || !evs.length) return;
+  for (const [name, delay, param] of evs) audio.play(name, (delay || 0) / 1000, param);
+  const top = (vibList || []).find((n) => evs.some((e) => e[0] === n));
+  if (top) audio.vibrateFor(top);
+}
+function playViewSfx(s, view) {
+  if (!view) return;
+  if (s.gameId === 'gostop') {
+    const sfx = view.sfx;
+    if (!sfx) return;
+    if (s.sfxSeq === sfx.seq) return;
+    const prev = s.sfxSeq;
+    s.sfxSeq = sfx.seq;
+    if (prev === undefined) return;
+    emitSfx(sfx.ev || [], SFX_PRIORITY);
+    return;
+  }
+  // 그 외 8개 게임: 뷰 스냅샷을 비교해 소리를 고른다
+  const sig = JSON.stringify(view);
+  if (s.sfxSig === sig) return;
+  const prev = s.sfxPrev;
+  s.sfxSig = sig;
+  s.sfxPrev = JSON.parse(sig);
+  if (!prev) return;
+  playGameSfx(s.gameId, prev, view);
+}
+function logDelta(prevLog, log) {
+  const o = prevLog || [], nl = log || [];
+  if (!o.length || !nl.length) return [];
+  const lastT = o[o.length - 1] && o[o.length - 1].t;
+  for (let i = nl.length - 1; i >= 0; i--) if (nl[i].t === lastT) return nl.slice(i + 1);
+  return nl.slice(-1);
+}
+function playGameSfx(gameId, prev, view) {
+  const evs = [];
+  const add = (n, d = 0, p) => evs.push([n, d, p]);
+  const txt = logDelta(prev.log, view.log).map((l) => l.t).join(' | ');
+  const has = (re) => re.test(txt);
+  const doneNow = view.phase === 'done' && prev.phase !== 'done';
+  const winOrLose = () => {
+    const r = view.result;
+    if (r && r.winners && r.winners.length) add('win', 70);
+    else add('wrong', 70);
+  };
+  if (gameId === 'seotda') {
+    if (has(/판돈 .*님부터 베팅|다시 칩니다/)) { add('shuffle', 0); add('slap', 120); }
+    if (has(/10을 들고 다이/)) add('wrong', 0);
+    else if (has(/다이!/)) add('fold', 0);
+    if (has(/올인/)) { add('chip', 0); add('special', 90); }
+    else if (has(/하프 레이즈|콜|베팅/)) add('chip', 0);
+    if (has(/체크/)) add('tap', 0);
+    if (doneNow) {
+      const rows = (view.showdown && view.showdown.rows) || [];
+      const mine = rows.find((r) => r.pid === view.me);
+      const e = mine && mine.eval;
+      if (e && (e.kind === 'gwang38' || e.kind === 'gwang18' || e.kind === 'gwang13' || e.kind === 'ttang')) add('coinrain', 40);
+      winOrLose();
+    }
+  } else if (gameId === 'onecard') {
+    const a = prev.discardTop3 || []; const b = view.discardTop3 || [];
+    const played = a[a.length - 1] !== b[b.length - 1];
+    if (has(/원카드!|잡았다/)) add('alert', 0);
+    if (has(/무늬를 .*바꿨어요/)) add('prompt', 0);
+    if (has(/공격!|받아쳤어요/)) add('attack', 0);
+    else if (has(/공격을 받아/)) add('wrong', 0);
+    if (has(/카드를 뽑았어요/)) add('draw', 0);
+    if (has(/Q!/)) add('special', 0);
+    if (has(/J!/)) add('streak', 0, 3);
+    if (has(/K!/)) add('go', 0);
+    if (played && !has(/공격!|받아쳤어요|Q!|J!|K!|무늬를/)) add('slap', 0);
+    if (doneNow) winOrLose();
+  } else if (gameId === 'oldmaid') {
+    const hasJ = (view.myHand || []).includes('BJ');
+    const hadJ = (prev.myHand || []).includes('BJ');
+    if (has(/짝을 버렸어요/)) add('ding', 0, 1);
+    if (has(/카드 한 장을 뽑았어요/)) add('draw', 0);
+    if (hasJ && !hadJ) add('joker', 40);
+    if (has(/골인!/)) add('streak', 0, 2);
+    if (doneNow) { add('joker', 0); winOrLose(); }
+  } else if (gameId === 'blackjack') {
+    if (has(/카드를 나눠 줬어요/)) { add('deal', 0); add('deal', 140); }
+    if (has(/코인 베팅/)) add('chip', 0);
+    if (has(/버스트/)) add('wrong', 0);
+    if (has(/히트/)) add('flip', 0);
+    if (has(/스탠드/)) add('tap', 0);
+    if (has(/더블다운/)) { add('chip', 0); add('flip', 70); }
+    if (has(/블랙잭!|21점!/)) add('alert', 40);
+    if (has(/딜러:/)) add('flip', 0);
+    if (doneNow) {
+      if (has(/블랙잭!|승리/)) add('coinrain', 40);
+      winOrLose();
+    }
+  } else if (gameId === 'highlow') {
+    if (has(/하이로우 시작/)) { add('shuffle', 0); add('flip', 100); }
+    if (has(/적중!/)) add('streak', 0, Math.max(0, (Number(view.streak) || 1) - 1));
+    if (has(/실패/)) add('wrong', 0);
+    if (has(/뱅크!/)) add('coin', 0);
+    if (has(/새 덱을 섞었어요/)) add('shuffle', 0);
+    if (doneNow) winOrLose();
+  } else if (gameId === 'holdem') {
+    if (has(/폴드/)) add('fold', 0);
+    if (has(/올인/)) { add('chip', 0); add('special', 80); }
+    else if (has(/레이즈|콜|베팅|적은 금액/)) add('chip', 0);
+    if (has(/체크/)) add('tap', 0);
+    const bd = (view.board || []).length - (prev.board || []).length;
+    for (let k = 0; k < Math.max(0, bd); k++) add('flip', 30 + k * 90);
+    if (has(/쇼다운!/)) add('flip', 0);
+    if (has(/팟을 가져갔어요/)) add('coinrain', 30);
+    if (doneNow) winOrLose();
+  } else if (gameId === 'indianpoker') {
+    if (has(/10을 들고 다이/)) add('wrong', 0);
+    else if (has(/다이/)) add('fold', 0);
+    if (has(/올인/)) { add('chip', 0); add('special', 80); }
+    else if (has(/하프 레이즈|콜/)) add('chip', 0);
+    if (has(/체크/)) add('tap', 0);
+    if (doneNow) { add('flip', 0); winOrLose(); }
+  } else if (gameId === 'memory') {
+    const nowOpen = (view.cards || []).filter((c, i) => c.open && !(prev.cards[i] && prev.cards[i].open)).length;
+    for (let k = 0; k < nowOpen; k++) add('flip', k * 70);
+    if (has(/짝 맞춤/)) add('ding', 80, Math.min(4, (Number(view.pairs && view.pairs[view.me]) || 1) - 1));
+    if (has(/틀렸어요/)) add('wrong', 90);
+    if (doneNow) add('win', 80);
+  }
+  emitSfx(evs, SFX_GENERIC_VIB);
+}
+
 function renderGameScreen() {
   if (S.screen !== 'game' || !S.session) return;
   const s = S.session;
@@ -1646,6 +1979,7 @@ function renderGameScreen() {
     console.error(err);
     root.innerHTML = `<div class="panel error-box">화면을 그리는 중 문제가 생겼어요.<br><small>${esc(err.message)}</small></div>`;
   }
+  playViewSfx(s, view);
   if (s.botThinking && S.mode === 'local' && view.phase !== 'done') {
     const line = root.querySelector('.turn-line');
     if (line) line.innerHTML = `🤖 <b>${esc(s.botThinking)}</b> 봇이 생각 중…`;
@@ -1764,6 +2098,13 @@ function boot() {
   ensureSeatForActive();
   renderTopbar();
   renderLobby();
+  // 공통 UI 탭 소리 (#7): 게임 조작 버튼(#game-root)은 게임별 효과음이 따로 난다
+  document.addEventListener('pointerdown', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('button, [role="button"], .cardbtn, .chip-btn, .acc-pick') : null;
+    if (!b || b.disabled) return;
+    if (b.closest('#game-root')) return;
+    audio.play('tap', 0);
+  }, true);
   wallet.onChange(() => { renderTopbar(); if (S.screen === 'lobby') renderLobby(); });
   maybeOnboard();
   // 초대 링크(?room=CODE)
@@ -1773,7 +2114,21 @@ function boot() {
     S.tab = 'online'; renderLobby();
     if (wallet.accounts().length === 0) S.pendingJoinCode = code; // 아이디부터 만든 뒤 초대 확인
     else setTimeout(() => openJoinConfirm(code), 350);
+  } else {
+    // 이전에 들어와 있던 온라인 방으로 자동 복귀 (#16)
+    const savedRoom = loadSavedRoom();
+    if (savedRoom && wallet.accounts().length > 0) setTimeout(() => restoreSavedRoom(savedRoom), 700);
   }
+  // 탭이 다시 보일 때: 게스트 연결이 끊겨 있으면 자동 재접속, 방장 PeerJS도 재연결 시도
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (S.mode === 'guest' && S.online && !S.online.leaving) {
+      const api = S.online.guestApi;
+      if (!api || (typeof api.isAlive === 'function' && !api.isAlive())) onGuestConnClosed();
+    } else if (S.mode === 'host' && S.online && S.online.hostApi) {
+      try { const p = S.online.hostApi.peer; if (p && p.disconnected && !p.destroyed) p.reconnect(); } catch (e) { /* ignore */ }
+    }
+  });
   // PWA 서비스워커
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(() => { /* ignore */ }); });
@@ -1784,9 +2139,10 @@ boot();
 
 // 디버그/테스트용 핸들(라이브 검증에서 사용)
 window.__fcr = {
-  S, wallet, GAME_BY_ID, GAMES,
+  S, wallet, GAME_BY_ID, GAMES, audio,
   startGame, backToLobby, openGameStartModal, openWalletModal, openTransferModal, openBonusModal,
   hostBankOpApply, setBankerOnline, onGuestBankApply, onGuestGame, loadSavedOpts, saveOpts,
+  localSync, hostSync, renderGameScreen,
 };
 
 // UI 토스트가 HTML을 해석하지 않도록 안전 처리

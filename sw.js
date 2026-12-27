@@ -1,10 +1,10 @@
 // 가족 카드방 서비스워커 — 오프라인에서도 한 기기 모드가 돌아가도록 앱 셸을 캐시합니다.
 // 네트워크 우선(최신 코드 유지) → 실패 시 캐시 사용.
-const VERSION = 'fcr-v2';
+const VERSION = 'fcr-v3';
 const ASSETS = [
   './', './index.html', './styles.css', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
-  './src/core.js', './src/ui.js', './src/hwatu.js', './src/cards.js', './src/qr.js', './src/wallet.js',
+  './src/core.js', './src/ui.js', './src/audio.js', './src/hwatu.js', './src/cards.js', './src/qr.js', './src/wallet.js',
   './src/betting.js', './src/net.js', './src/app.js',
   './src/games/index.js', './src/games/gostop.js', './src/games/seotda.js', './src/games/onecard.js',
   './src/games/oldmaid.js', './src/games/blackjack.js', './src/games/highlow.js', './src/games/holdem.js',

@@ -29,8 +29,22 @@ export function reload() { state = null; load(true); emit(); }
 export function accounts() { return load().accounts; }
 export function getAccount(id) { if (!id) return null; return accounts().find((a) => a.id === id) || null; }
 export function findByHandle(handle) {
-  const h = String(handle || '').toLowerCase();
-  return accounts().find((a) => a.id.toLowerCase() === h) || null;
+  const h = String(handle || '').trim().replace(/^@/, '').toLowerCase();
+  if (!h) return null;
+  return accounts().find((a) => String(a.handle || '').toLowerCase() === h || String(a.id || '').toLowerCase() === h) || null;
+}
+// 아이디 + PIN 4자리로 기존 계정에 그대로 들어간다 (#15). 계정을 새로 만들지 않는다.
+export function loginAccount(handle, pin = '') {
+  const h = String(handle || '').trim().replace(/^@/, '');
+  if (!h) return { ok: false, error: '아이디를 입력해 주세요.' };
+  const acc = findByHandle(h);
+  if (!acc) return { ok: false, error: '그 아이디는 아직 없어요. 새 아이디로 만들어 주세요.' };
+  const p = String(pin || '').trim();
+  if (acc.pin) {
+    if (!p) return { ok: false, error: `이미 있는 아이디예요. @${acc.handle} 계정의 PIN 4자리를 입력하면 코인·기록 그대로 이어서 쓸 수 있어요.` };
+    if (p !== acc.pin) return { ok: false, error: 'PIN이 맞지 않아요. 다시 확인해 주세요.' };
+  }
+  return { ok: true, account: acc };
 }
 export function getActiveId() {
   let sid = null;
@@ -54,7 +68,7 @@ export function validateHandle(handle) {
   const h = String(handle || '').trim().replace(/^@/, '');
   if (!h) return '아이디를 입력해 주세요.';
   if (!/^[가-힣A-Za-z0-9_]{2,12}$/.test(h)) return '아이디는 한글·영문·숫자 2~12자로 만들어 주세요.';
-  if (findByHandle(h)) return '이미 있는 아이디예요.';
+  if (findByHandle(h)) return '이미 있는 아이디예요. 그 계정의 PIN 4자리를 입력하면 같은 계정으로 이어서 쓸 수 있어요.';
   return null;
 }
 
@@ -94,17 +108,15 @@ export function updateAccount(id, patch = {}) {
     if (p && !/^\d{4}$/.test(p)) return { ok: false, error: 'PIN은 숫자 4자리로 입력해 주세요.' };
     acc.pin = p;
   }
-  if (patch.handle !== undefined && patch.handle !== acc.handle) {
+  if (patch.handle !== undefined) {
     const h = String(patch.handle).trim().replace(/^@/, '');
     if (!/^[가-힣A-Za-z0-9_]{2,12}$/.test(h)) return { ok: false, error: '아이디는 한글·영문·숫자 2~12자로 만들어 주세요.' };
-    const dup = findByHandle(h);
-    if (dup && dup.id !== acc.id) return { ok: false, error: '이미 있는 아이디예요.' };
-    const old = acc.id;
-    acc.id = h; acc.handle = h;
-    const st = load();
-    if (st.activeId === old) st.activeId = h;
-    if (st.bankerId === old) st.bankerId = h;
-    try { if (sessionStorage.getItem(ACTIVE_KEY) === old) sessionStorage.setItem(ACTIVE_KEY, h); } catch (e) { /* ignore */ }
+    if (h.toLowerCase() !== String(acc.handle || '').toLowerCase()) {
+      const dup = findByHandle(h);
+      if (dup && dup.id !== acc.id) return { ok: false, error: '이미 있는 아이디예요.' };
+      // 핸들만 바꿀 뿐 내부 id·코인·내역·은행장·자리 연결은 그대로 둔다 (#15)
+      acc.handle = h;
+    }
   }
   save();
   return { ok: true, account: acc };
@@ -237,7 +249,7 @@ export function importBackup(code) {
     const h = String(item.handle || '').trim().replace(/^@/, '');
     if (!/^[가-힣A-Za-z0-9_]{2,12}$/.test(h)) continue;
     const bal = Math.max(0, Math.round(Number(item.balance) || 0));
-    const ex = st.accounts.find((a) => a.id.toLowerCase() === h.toLowerCase());
+    const ex = st.accounts.find((a) => String(a.handle || '').toLowerCase() === h.toLowerCase() || a.id.toLowerCase() === h.toLowerCase());
     if (ex) {
       const diff = bal - ex.balance;
       ex.balance = bal;

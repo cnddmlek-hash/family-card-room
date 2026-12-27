@@ -92,12 +92,12 @@ export async function startHost(code, handlers = {}) {
   });
 }
 
-export async function joinRoom(code, handlers = {}) {
+export async function joinRoom(code, handlers = {}, opts = {}) {
   const Peer = await ensurePeer();
   return new Promise((resolve, reject) => {
     let settled = false;
     let peer;
-    try { peer = new Peer({ debug: 0 }); }
+    try { peer = opts && opts.peerId ? new Peer(opts.peerId, { debug: 0 }) : new Peer({ debug: 0 }); }
     catch (err) { reject(err); return; }
     let conn = null;
     const timer = setTimeout(() => {
@@ -117,6 +117,7 @@ export async function joinRoom(code, handlers = {}) {
       isHost: false,
       peer,
       get myPeerId() { return peer.id; },
+      isAlive() { try { return !!(conn && conn.open && peer && !peer.destroyed); } catch (e) { return false; } },
       send(msg) { if (conn && conn.open) { try { conn.send(msg); } catch (e) { /* ignore */ } } },
       destroy() { try { peer.destroy(); } catch (e) { /* ignore */ } },
     };

@@ -34,8 +34,8 @@ export default {
   }],
   rules: [
     '카드를 두 장 뒤집어 같은 그림이면 짝을 가져가고 한 번 더!',
-    '틀리면 다음 사람 차례로 넘어가요.',
-    '한 번 봤던 카드는 흐리게 표시돼서 기억을 도와줘요.',
+    '틀리면 두 카드는 바로 다시 뒤집히고 다음 사람 차례로 넘어가요.',
+    '뒤집힌 카드의 그림은 기억해서 다음에 맞혀 보세요! (안 뒤집힌 카드는 보이지 않아요)',
     '1등에게 우승 보너스 +3,000코인!',
   ],
 
@@ -49,7 +49,7 @@ export default {
       phase: 'play', players, ids, names: Object.fromEntries(players.map((p) => [p.id, p.name])),
       cols: dims[0], rows: dims[1], cur: 0,
       cards: deck.map((e) => ({ e, open: false, matched: false, by: null })),
-      first: null, flipBack: null,
+      first: null,
       pairs: Object.fromEntries(ids.map((id) => [id, 0])),
       known: {}, log: [{ t: `${pairs}쌍 카드를 뒤집어 같은 그림을 찾아보세요!`, k: 'info' }],
       result: null, round: opts.round || 0,
@@ -65,7 +65,6 @@ export default {
     const i = Number(a.i);
     const c = st.cards[i];
     if (!c || c.matched) return { ok: false };
-    if (st.flipBack) { st.flipBack = null; }
     if (c.open || st.first === i) return { ok: false };
 
     c.open = true; st.known[i] = c.e;
@@ -80,7 +79,7 @@ export default {
       return { ok: true };
     }
     const a1 = st.first, a2 = i;
-    f.open = false; c.open = false; st.flipBack = [a1, a2]; st.first = null;
+    f.open = false; c.open = false; st.first = null;   // 틀린 두 장은 바로 다시 뒑는다 (다음 사람에게 보이지 않음)
     st.log.push({ t: `${st.names[pid]} 님 아쉽게 틀렸어요. 다음 사람!`, k: 'bad' });
     st.cur = (st.cur + 1) % st.ids.length;
     return { ok: true };
@@ -109,18 +108,16 @@ export default {
   },
 
   view(st, viewerId) {
-    const flip = st.flipBack || [];
     return {
       phase: st.phase, players: st.players, me: viewerId,
       actorId: st.phase === 'done' ? null : st.ids[st.cur],
       cur: st.ids[st.cur], cols: st.cols, rows: st.rows,
       pairs: st.pairs, first: st.first,
-      cards: st.cards.map((c, i) => ({
-        matched: c.matched, by: c.by,
-        open: c.open || c.matched || flip.includes(i) || st.first === i,
-        e: (c.open || c.matched || flip.includes(i) || st.first === i) ? c.e : (st.known[i] || null),
-        known: !!st.known[i],
-      })),
+      // 안 뒤집힌 카드는 그림(e)을 절대 노출하지 않는다 (봤던 카드 포함 — 기억력 게임은 기억으로 맞혀야 함)
+      cards: st.cards.map((c, i) => {
+        const open = !!(c.open || c.matched || st.first === i);
+        return { matched: c.matched, by: c.by, open, e: open ? c.e : null };
+      }),
       log: st.log.slice(-20), result: st.result,
     };
   },
@@ -133,13 +130,11 @@ export default {
       return `<div class="pchip ${on ? 'on' : ''}"><span class="pav">${esc(p.emoji)}</span><span class="pname">${esc(p.name)}</span><span class="ppts">${view.pairs[p.id] || 0}쌍</span></div>`;
     }).join('');
     const cards = view.cards.map((c, i) => {
-      const isFlip = view.phase !== 'done' && c.e && (!c.matched) && c.open;
-      const face = c.open && c.e;
-      const ghost = !c.open && c.known && c.e;
-      const cls = ['memcard', c.matched ? 'matched' : '', face ? 'face' : '', (face && !c.matched) ? 'peek' : '', ghost ? 'ghost' : '', c.matched && c.by ? 'by-' + (view.players.findIndex((p) => p.id === c.by) % 4) : ''].join(' ');
-      const dis = (c.matched || face || view.phase === 'done' || view.actorId !== me) ? 'disabled' : '';
+      const face = !!(c.open && c.e && !c.matched);
+      const cls = ['memcard', c.matched ? 'matched' : '', face ? 'face' : '', face ? 'peek' : '', c.matched && c.by ? 'by-' + (view.players.findIndex((p) => p.id === c.by) % 4) : ''].filter(Boolean).join(' ');
+      const dis = (c.matched || c.open || view.phase === 'done' || view.actorId !== me) ? 'disabled' : '';
       return `<button class="${cls}" ${dis} ${actBtn({ type: 'flip', i })} aria-label="카드 ${i + 1}">
-        ${face ? `<span class="mem-emoji">${c.e}</span>` : ghost ? `<span class="mem-emoji ghost-e">${c.e}</span>` : `<span class="mem-back">?</span>`}
+        ${face ? `<span class="mem-emoji">${c.e}</span>` : c.matched ? `<span class="mem-emoji">${c.e}</span>` : `<span class="mem-back">?</span>`}
         ${c.matched ? `<span class="mem-by">${esc(view.players.find((p) => p.id === c.by)?.emoji || '')}</span>` : ''}
       </button>`;
     }).join('');

@@ -16,6 +16,12 @@ export function attackVal(cardId) {
 }
 const isSeven = (id) => getCard(id).r === 7;
 const topId = (st) => st.discard[st.discard.length - 1];
+// 7을 낼 때만 바뀌는 '지정 무늬' (없으면 null → 바닥 카드의 무늬를 따라간다)
+export function requiredSuit(st) {
+  if (st.suitOverride) return st.suitOverride;
+  const top = getCard(topId(st));
+  return top && !top.joker ? top.s : null;
+}
 
 export function isPlayable(st, cardId) {
   const c = getCard(cardId);
@@ -23,9 +29,13 @@ export function isPlayable(st, cardId) {
   if (attackVal(cardId) > 0) return true;
   if (isSeven(cardId)) return true;
   const top = getCard(topId(st));
-  if (c.s === st.activeSuit) return true;
-  if (!top.joker && c.r === top.r) return true;
-  return false;
+  if (!top) return false;
+  if (top.joker) return true;               // 바닥이 조커면 아무 카드나 낼 수 있음
+  if (st.suitOverride) {                     // 7로 무늬를 바꿨을 때만 지정 무늬 적용
+    if (c.s === st.suitOverride) return true;
+    return c.r === top.r;
+  }
+  return c.s === top.s || c.r === top.r;     // 기본: 바닥과 같은 무늬 또는 같은 숫자
 }
 
 function drawCards(st, pid, count) {
@@ -82,7 +92,7 @@ export default {
     const top = deck.pop();
     const st = {
       phase: 'play', players, ids, names: Object.fromEntries(players.map((p) => [p.id, p.name])),
-      hands, deck, discard: [top], activeSuit: getCard(top).s || 'S',
+      hands, deck, discard: [top], suitOverride: null,
       pendingAttack: 0, dir: 1, curIdx: 0, nextIdx: 1 % n, suitBy: null, declarer: null,
       lastPlay: null, log: [], result: null, round: opts.round || 0, handSize,
     };
@@ -108,7 +118,7 @@ export default {
     if (st.phase === 'suit') {
       if (pid !== st.suitBy) return { ok: false, error: '무늬를 고르는 차례가 아니에요.' };
       if (!SUIT_LIST.includes(a.suit)) return { ok: false, error: '무늬를 골라 주세요.' };
-      st.activeSuit = a.suit;
+      st.suitOverride = a.suit;
       st.log.push({ t: `${nm} 님이 7을 내고 무늬를 ${SUITS[a.suit].sym}${SUITS[a.suit].name}(으)로 바꿨어요!`, k: 'good' });
       st.suitBy = null;
       if (st.hands[pid].length === 1) { st.phase = 'declare'; st.declarer = pid; }
@@ -164,6 +174,7 @@ export default {
 
       hand.splice(hi, 1);
       st.discard.push(cardId);
+      st.suitOverride = null;   // 새 카드를 내면 이전 7의 지정 무늬는 끝나고 새 바닥 카드를 따라간다
       const card = getCard(cardId);
       st.lastPlay = { by: pid, card: cardId, atk };
 
@@ -246,7 +257,8 @@ export default {
     return {
       phase: st.phase, players: st.players, me: viewerId,
       actorId: this.actorId(st), curId: st.ids[st.curIdx], nextId: st.ids[st.nextIdx],
-      dir: st.dir, activeSuit: st.activeSuit, pendingAttack: st.pendingAttack,
+      dir: st.dir, activeSuit: requiredSuit(st), suitOverride: st.suitOverride || null, pendingAttack: st.pendingAttack,
+      topIsJoker: !!getCard(top).joker,
       top, topName: cardName(top), deckCount: st.deck.length, discardTop3: st.discard.slice(-3),
       myHand: viewerId && st.hands[viewerId] ? st.hands[viewerId].slice() : [],
       counts, declarer: st.declarer, suitBy: st.suitBy, nextIsMe: viewerId === st.ids[st.nextIdx],
@@ -270,7 +282,7 @@ export default {
       </div>`;
     }).join('');
 
-    const suitInfo = SUITS[view.activeSuit] || SUITS.S;
+    const suitOverride = view.suitOverride && SUITS[view.suitOverride] ? SUITS[view.suitOverride] : null;
     const topCard = getCard(view.top);
     const hand = (view.myHand || []).map((c) => {
       const ok = view.playable.includes(c);
@@ -320,7 +332,7 @@ export default {
             <div class="topcard">${pCard(view.top)}</div>
           </div>
           <div class="oc-info">
-            <div class="suit-pill" style="color:${suitInfo.color}">지정 무늬 <b>${suitInfo.sym} ${suitInfo.name}</b></div>
+            ${suitOverride ? `<div class="suit-pill" style="color:${suitOverride.color}">지정 무늬 <b>${suitOverride.sym} ${suitOverride.name}</b></div>` : (view.topIsJoker ? '<div class="suit-pill">🃏 조커 — 아무 카드나!</div>' : '')}
             <div class="dir-pill">${view.dir === 1 ? '➡️ 시계 방향' : '⬅️ 반시계 방향'}</div>
             ${view.pendingAttack > 0 ? `<div class="attack-pill">💥 공격 +${view.pendingAttack}장</div>` : ''}
           </div>

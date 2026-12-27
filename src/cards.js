@@ -56,17 +56,21 @@ export function cardSVG(cardOrId) {
     </svg>`;
   }
   const su = SUITS[card.s];
-  const label = RANK_LABEL[card.r];
-  const isFace = card.r >= 11;
+  if (!su) return '';
+  const label = RANK_LABEL[card.r] != null ? String(RANK_LABEL[card.r]) : '?';
+  const isFace = card.r >= 11 && card.r <= 13;   // J·Q·K 얼굴 카드만
+  const isAce = card.r === 14;                   // A는 큰 무늬 글자를 가운데에 (이전엔 'undefined' 글자가 뚫렸었음)
   const center = isFace
-    ? `<text x="60" y="86" text-anchor="middle" font-size="40">${FACE_EMOJI[card.r]}</text>
+    ? `<text x="60" y="86" text-anchor="middle" font-size="40">${FACE_EMOJI[card.r] || ''}</text>
        <text x="60" y="140" text-anchor="middle" font-size="46" font-weight="900" fill="${su.color}" font-family="system-ui, sans-serif">${su.sym}</text>`
-    : `<text x="60" y="110" text-anchor="middle" font-size="${label === '10' ? 56 : 64}" font-weight="900" fill="${su.color}" font-family="system-ui, sans-serif">${su.sym}</text>`;
+    : `<text x="60" y="${isAce ? 113 : 110}" text-anchor="middle" font-size="${isAce ? 80 : (label === '10' ? 56 : 64)}" font-weight="900" fill="${su.color}" font-family="system-ui, sans-serif">${su.sym}</text>`;
+  // 모서리 인덱스(숫자+무늬): 왼쪽 위와 180° 돌린 오른쪽 아래에 같은 좌표로 그려 '10' 두 글자도 카드 안에 여유있게 들어온다
+  const corner = `<text x="12" y="34" font-size="26" font-weight="900" fill="${su.color}" font-family="system-ui, sans-serif">${label}</text>
+    <text x="12" y="56" font-size="21" fill="${su.color}" font-family="system-ui, sans-serif">${su.sym}</text>`;
   return `<svg class="psvg" viewBox="0 0 120 168" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${esc(card.name)}">
     <rect x="1.5" y="1.5" width="117" height="165" rx="13" fill="#FFFFFF" stroke="#E6D6C4" stroke-width="3"/>
-    <text x="14" y="34" font-size="27" font-weight="900" fill="${su.color}" font-family="system-ui, sans-serif">${label}</text>
-    <text x="14" y="54" font-size="21" fill="${su.color}" font-family="system-ui, sans-serif">${su.sym}</text>
-    <text x="106" y="154" text-anchor="end" font-size="27" font-weight="900" fill="${su.color}" font-family="system-ui, sans-serif" transform="rotate(180 100 140)">${label}</text>
+    ${corner}
+    <g transform="translate(120 168) rotate(180)">${corner}</g>
     ${center}
   </svg>`;
 }

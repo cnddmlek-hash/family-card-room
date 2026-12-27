@@ -7,7 +7,8 @@ import { GAMES, GAME_BY_ID } from '../src/games/index.js';
 import * as wallet from '../src/wallet.js';
 import { qrMatrix } from '../src/qr.js';
 import { HWATU, BONUS_CARDS, BONUS_IDS, goStopDeck, fullDeck48, fullDeck51, seotdaDeck20, getHwatu, isBonusCard, hwatuSVG, hwatuBackSVG } from '../src/hwatu.js';
-import { deck52 } from '../src/cards.js';
+import { deck52, deck54, getCard, cardSVG, SUITS, RANK_LABEL } from '../src/cards.js';
+import { isPlayable, requiredSuit } from '../src/games/onecard.js';
 
 const results = [];
 let failed = 0;
@@ -238,7 +239,12 @@ function eq(name, a, b) { check(name, a === b, `got ${JSON.stringify(a)} expecte
     Math.random = () => { x = (x * 1664525 + 1013904223) >>> 0; return x / 4294967296; };
     try { return fn(); } finally { Math.random = orig; }
   }
-  function allCardsOf(st) { return [...Object.values(st.hands).flat(), ...st.floor, ...st.deck, ...Object.values(st.taken).flat()]; }
+  // pick(고르기) 단계에서는 손에서 낸 카드(hand) 또는 덱에서 뒤집은 카드(draw)가 '대기(pending)' 상태
+  function pendingCards(st) {
+    if (st.phase !== 'pick' || !st.pick) return [];
+    return st.pick.source === 'hand' ? [st.pick.handCard] : [st.pick.drawCard];
+  }
+  function allCardsOf(st) { return [...Object.values(st.hands).flat(), ...st.floor, ...st.deck, ...Object.values(st.taken).flat(), ...pendingCards(st)]; }
   function conserved(st) { const all = allCardsOf(st); return all.length === 51 && new Set(all).size === 51; }
   function arrangeState(st, spec) {
     const ids = st.ids;
@@ -250,7 +256,36 @@ function eq(name, a, b) { check(name, a === b, `got ${JSON.stringify(a)} expecte
     top.forEach((c) => used.add(c));
     const rest = goStopDeck(st.opts.bonusCount).filter((c) => !used.has(c));
     st.deck = [...rest, ...top.slice().reverse()];
-    st.phase = 'play'; st.goStop = null; st.turnIdx = ids.indexOf(spec.turnPid || ids[0]);
+    st.phase = 'play'; st.goStop = null; st.pick = null; st.turnIdx = ids.indexOf(spec.turnPid || ids[0]);
+    return conserved(st);
+  }
+  // 명시한 카드(먹은 패·바닥·낼 손패·덱 위) 말고는 자동으로 손패·덱에 채운다 (카드 중복 없음)
+  function arrangeSimple(st, spec) {
+    const ids = st.ids;
+    const handN = ids.length === 2 ? 10 : 7;
+    const taken = Object.fromEntries(ids.map((id) => [id, ((spec.taken && spec.taken[id]) || []).slice()]));
+    const floor = (spec.floor || []).slice();
+    const deckTop = (spec.deckTop || []).slice();
+    const handSpec = spec.hand || {};
+    const allSpec = [...Object.values(taken).flat(), ...floor, ...deckTop, ...Object.values(handSpec).flat()];
+    if (new Set(allSpec).size !== allSpec.length) return false;
+    const used = new Set(allSpec);
+    const pool = goStopDeck(st.opts.bonusCount).filter((c) => !used.has(c));
+    const hands = {};
+    let pi = 0;
+    for (const id of ids) {
+      const pres = (handSpec[id] || []).slice();
+      const want = (spec.handSize && spec.handSize[id] != null) ? spec.handSize[id] : handN;
+      if (pres.length > want) return false;
+      while (pres.length < want) pres.push(pool[pi++]);
+      hands[id] = pres;
+    }
+    if (pi > pool.length) return false;
+    const rest = pool.slice(pi);
+    st.hands = hands; st.floor = floor;
+    st.taken = Object.fromEntries(ids.map((id) => [id, taken[id]]));
+    st.deck = [...rest, ...deckTop.slice().reverse()];
+    st.phase = 'play'; st.goStop = null; st.pick = null; st.turnIdx = ids.indexOf(spec.turnPid || ids[0]);
     return conserved(st);
   }
   function freshGostop(opts = {}, nPlayers = 2) {
@@ -473,55 +508,375 @@ function eq(name, a, b) { check(name, a === b, `got ${JSON.stringify(a)} expecte
     check('고스톱 봇 대전: 51장 카드 보존 + 제로섬 + 완주 (32판)', okAll && games === 32, `${errMsg} games=${games}`);
     check('고스톱 봇 대전: 보너스 패가 실제로 잡히고 뻑/대통령도 등장', bonusGames > 0, `bonusGames=${bonusGames} ppeokGames=${ppeokGames} presidentGames=${presidentGames}`);
   }
+
+  // --- 첫뻑 규칙: 각자 자기 첫 번째 턴의 뻑만 첫뻑! 도중 뻑은 0코인 ---
+  {
+    const stA = freshGostop({ unit: 100 });
+    arrangePpeok(stA, 2, 'p1');
+    gs.action(stA, 'p1', { type: 'play', card: '2-3' });
+    check('첫뻑(a): 첫 턴(turn 0) 뻑 → 첫뻑 1,000코인 지급',
+      stA.ppeokCount.p1 === 1 && stA.instantDeltas.p1 === 1000 && stA.instantDeltas.p2 === -1000 && stA.turnsPlayed.p1 === 1,
+      JSON.stringify({ pc: stA.ppeokCount, d: stA.instantDeltas, t: stA.turnsPlayed }));
+
+    // (b) p1이 뻑을 없이 첫 턴을 보낸 뒤, 두 번째 턴에 첫 뻑 → 보너스 0
+    const st = freshGostop({ unit: 100 });
+    const okWarm = arrangeState(st, {
+      hands: { p1: ['1-2', '3-2', '4-2', '5-2', '6-2', '7-2', '8-2', '9-2', '10-2', '11-2'], p2: ['1-3', '3-3', '4-3', '5-3', '6-3', '7-3', '8-3', '9-3', '10-3', '11-3'] },
+      floor: ['2-1', '12-0', '12-1', '12-2', '12-3', '2-2', '2-3', '11-1'],
+      deckTop: ['10-0'],
+    });
+    gs.action(st, 'p1', { type: 'play', card: '4-2' });
+    check('첫뻑(b): 준비 — p1 첫 턴(뻑 아님) 완료 → turnsPlayed.p1=1 · 차례 p2',
+      okWarm && st.turnsPlayed.p1 === 1 && st.ppeokCount.p1 === 0 && st.phase === 'play' && gs.actorId(st) === 'p2',
+      JSON.stringify({ okWarm, t: st.turnsPlayed, pc: st.ppeokCount, phase: st.phase, actor: gs.actorId(st) }));
+    arrangePpeok(st, 3, 'p1');
+    gs.action(st, 'p1', { type: 'play', card: '3-3' });
+    check('첫뻑(b): 두 번째 턴(turn 1)의 첫 뻑 → 보너스 0코인 (첫뻑 아님)',
+      st.ppeokCount.p1 === 1 && st.instantDeltas.p1 === 0 && st.instantDeltas.p2 === 0 && st.phase === 'play' && st.turnsPlayed.p1 === 2 && gs.actorId(st) === 'p2',
+      JSON.stringify({ pc: st.ppeokCount, d: st.instantDeltas, phase: st.phase, t: st.turnsPlayed }));
+    check('첫뻑(b): 배너 "첫 턴이 아니라 보너스 없음" · instantEvents 0코인 기록 · 로그',
+      String(st.lastAction.celebrate && st.lastAction.celebrate.kind) === 'ppeokNone' && String(st.lastAction.celebrate.text).includes('첫 턴이 아니라') && String(st.lastAction.celebrate.text).includes('보너스 없음') && st.instantEvents.length === 1 && st.instantEvents[0].count === 1 && st.instantEvents[0].gain === 0 && st.log.some((l) => l.t.includes('보너스 없음')),
+      JSON.stringify({ cel: st.lastAction.celebrate, ie: st.instantEvents }));
+    arrangePpeok(st, 4, 'p1');
+    gs.action(st, 'p1', { type: 'play', card: '4-3' });
+    check('첫뻑(b): 도중 뻑 뒤 2뻑 → 2,000코인 지급 (뻑 횟수 기준)',
+      st.ppeokCount.p1 === 2 && st.instantDeltas.p1 === 2000 && st.instantDeltas.p2 === -2000 && st.phase === 'play',
+      JSON.stringify({ pc: st.ppeokCount, d: st.instantDeltas }));
+    arrangePpeok(st, 5, 'p1');
+    gs.action(st, 'p1', { type: 'play', card: '5-3' });
+    check('첫뻑(b): 3뻑 → 3,000코인 + 게임 끝 (누적 +5,000/−5,000)',
+      st.ppeokCount.p1 === 3 && st.phase === 'done' && st.result.reason === '3뻑 승리' && st.result.deltas.p1 === 5000 && st.result.deltas.p2 === -5000,
+      JSON.stringify({ pc: st.ppeokCount, phase: st.phase, d: st.result && st.result.deltas }));
+
+    // (c) 보너스 패를 먼저 낸 뒤 첫 일반 턴에 뻑 → 여전히 첫뻑
+    const stC = freshGostop({ unit: 100 });
+    arrangePpeok(stC, 2, 'p1', ['5-3'], true);
+    gs.action(stC, 'p1', { type: 'play', card: 'b-0' });
+    check('첫뻑(c): 보너스 패를 먼저 내도 turnsPlayed 0 유지', stC.turnsPlayed.p1 === 0 && gs.actorId(stC) === 'p1');
+    gs.action(stC, 'p1', { type: 'play', card: '2-3' });
+    check('첫뻑(c): 보너스 패 뒤 첫 일반 턴 뻑 → 첫뻑 1,000코인',
+      stC.ppeokCount.p1 === 1 && stC.instantDeltas.p1 === 1000 && stC.instantDeltas.p2 === -1000 && stC.phase === 'play',
+      JSON.stringify({ pc: stC.ppeokCount, d: stC.instantDeltas }));
+  }
+
+  // --- 고/스톱 타이밍: 점수를 먹어 기준 점수에 오르면 그 턴에 바로 묻는다 ---
+  {
+    const st = freshGostop({ unit: 100 });
+    // p1: 사광 4점 + 홍단 2장(1-1, 2-1) → 이번 턴 3-2를 내서 바닥 3-1(홍단)과 짝 → 홍단 3점 완성 = 7점
+    const ok1 = arrangeSimple(st, {
+      taken: { p1: ['1-0', '3-0', '8-0', '12-0', '1-1', '2-1'] },
+      floor: ['3-1', '2-2', '4-2', '5-2', '6-2', '9-2', '10-2', '11-2'],
+      hand: { p1: ['3-2'] },
+      deckTop: ['7-2'],
+    });
+    const r = gs.action(st, 'p1', { type: 'play', card: '3-2' });
+    check('고/스톱(1): 점수를 먹어 7점에 오르면 그 턴에 바로 phase goStop',
+      ok1 && r.ok === true && st.phase === 'goStop' && st.goStop && st.goStop.pid === 'p1' && st.goStop.score === 7 && gs.actorId(st) === 'p1' && scoreHwatu(st.taken.p1).total === 7,
+      JSON.stringify({ ok1, phase: st.phase, gs: st.goStop, sc: scoreHwatu(st.taken.p1).total }));
+    check('고/스톱(1): 손패가 남아 있으면 isLast=false (고·스톱 둘 다 가능)',
+      st.hands.p1.length === 9 && st.goStop.isLast === false, JSON.stringify({ hand: st.hands.p1.length, isLast: st.goStop.isLast }));
+    const v = gs.view(st, 'p1');
+    check('고/스톱(1): 뷰 — phase goStop · actorId p1 · 점수/족보(사광+홍단) 표시',
+      v.phase === 'goStop' && v.actorId === 'p1' && v.scores.p1.total === 7 && v.scores.p1.parts.some((p) => p.includes('홍단')) && v.scores.p1.parts.some((p) => p.includes('사광')),
+      JSON.stringify(v.scores.p1));
+    const rg = gs.action(st, 'p1', { type: 'go' });
+    check('고/스톱(2): 고! → 1고 · lastOffer=7 · 다음 차례(p2)',
+      rg.ok === true && st.gos.p1 === 1 && st.lastOffer.p1 === 7 && st.phase === 'play' && gs.actorId(st) === 'p2',
+      JSON.stringify({ gos: st.gos, lastOffer: st.lastOffer, phase: st.phase, actor: gs.actorId(st) }));
+    // 고 이후, 점수가 그대로(7점)인 채 내 턴을 마치면 다시 묻지 않는다
+    const ok2 = arrangeSimple(st, {
+      taken: { p1: ['1-0', '3-0', '8-0', '12-0', '1-1', '2-1', '3-1'] },
+      floor: ['2-2', '4-2', '5-2', '6-2', '9-2', '10-2', '11-2', '7-2'],
+      hand: { p1: ['8-2'] },
+      deckTop: ['1-2'],
+      turnPid: 'p1',
+    });
+    gs.action(st, 'p1', { type: 'play', card: '8-2' });
+    check('고/스톱(3): 고 이후 점수가 그대로면 다시 묻지 않음 (phase play 유지)',
+      ok2 && st.phase === 'play' && gs.actorId(st) === 'p2' && scoreHwatu(st.taken.p1).total === 7,
+      JSON.stringify({ ok2, phase: st.phase, actor: gs.actorId(st), sc: scoreHwatu(st.taken.p1).total }));
+    // 고 이후, 다음 턴에 1점 더 먹으면(띠 4장 → 5장 = +1점 → 8점) 다시 고/스톱
+    const ok3 = arrangeSimple(st, {
+      taken: { p1: ['1-0', '3-0', '8-0', '12-0', '1-1', '2-1', '3-1'] },
+      floor: ['6-1', '9-2', '2-2', '4-2', '5-2', '10-2', '11-2', '7-2'],
+      hand: { p1: ['6-2'] },
+      deckTop: ['9-1'],
+      turnPid: 'p1',
+    });
+    gs.action(st, 'p1', { type: 'play', card: '6-2' });
+    check('고/스톱(4): 고 이후 1점 더 먹으면(8점) 다시 phase goStop · gos 유지',
+      ok3 && st.phase === 'goStop' && st.goStop.pid === 'p1' && st.goStop.score === 8 && st.gos.p1 === 1 && scoreHwatu(st.taken.p1).total === 8 && scoreHwatu(st.taken.p1).ttiCount === 5,
+      JSON.stringify({ ok3, phase: st.phase, gs: st.goStop, sc: scoreHwatu(st.taken.p1).total, tti: scoreHwatu(st.taken.p1).ttiCount }));
+    const rs = gs.action(st, 'p1', { type: 'stop' });
+    check('고/스톱(5): 스톱 → 스톱 승리 정산 (phase done)',
+      rs.ok === true && st.phase === 'done' && st.result && st.result.reason === '스톱 승리' && st.result.winners[0] === 'p1',
+      JSON.stringify({ phase: st.phase, reason: st.result && st.result.reason }));
+
+    // 마지막 손패로 기준 점수에 오르면 묻지 않고 바로 스톱 승리
+    const stL = freshGostop({ unit: 100 });
+    const okL = arrangeSimple(stL, {
+      taken: { p1: ['1-0', '3-0', '8-0', '12-0', '1-1', '2-1'] },
+      floor: ['3-1', '2-2', '4-2', '5-2', '6-2', '9-2', '10-2', '11-2'],
+      hand: { p1: ['3-2'] },
+      handSize: { p1: 1 },
+      deckTop: ['7-2'],
+    });
+    gs.action(stL, 'p1', { type: 'play', card: '3-2' });
+    check('고/스톱(6): 마지막 손패로 7점 달성 → 묻지 않고 바로 스톱 승리 정산',
+      okL && stL.phase === 'done' && stL.result && stL.result.reason === '스톱 승리' && stL.result.winners[0] === 'p1' && stL.hands.p1.length === 0 && scoreHwatu(stL.taken.p1).total === 7,
+      JSON.stringify({ okL, phase: stL.phase, reason: stL.result && stL.result.reason, hand: stL.hands.p1.length }));
+
+    // 3인 고스톱: 기준 점수 3점에서도 그 턴에 바로 묻는다
+    const st3 = freshGostop({ unit: 100 }, 3);
+    const ok3p = arrangeSimple(st3, {
+      taken: { p1: ['1-0', '3-0', '8-0'] },   // 삼광 3점
+      floor: ['2-2', '4-2', '5-2', '6-2', '9-2', '10-2'],
+      hand: { p1: ['7-2'] },
+      deckTop: ['11-2'],
+    });
+    gs.action(st3, 'p1', { type: 'play', card: '7-2' });
+    check('고/스톱(7): 3인(기준 3점) — 이미 3점이면 점수를 먹은 그 턴에 바로 goStop · isLast=false',
+      ok3p && st3.phase === 'goStop' && st3.goStop.pid === 'p1' && st3.goStop.score === 3 && st3.goStop.isLast === false && st3.hands.p1.length === 6,
+      JSON.stringify({ ok3p, phase: st3.phase, gs: st3.goStop, hand: st3.hands.p1.length }));
+  }
+
+  // --- 바닥에 같은 월 두 장 → 둘 중 한 장만 고르는 pick 단계 (손패 매칭·뒤집은 패 매칭 둘 다) ---
+  {
+    // (a) 손패 매칭
+    const st = freshGostop({ unit: 100 });
+    const okA = arrangeSimple(st, {
+      floor: ['5-2', '5-3', '2-2', '4-2', '6-2', '9-2', '10-2', '11-2'],
+      hand: { p1: ['5-1'] },
+      deckTop: ['7-2'],
+    });
+    const r = gs.action(st, 'p1', { type: 'play', card: '5-1' });
+    check('고르기(a): 바닥 5월 두 장 → 자동으로 먹지 않고 phase pick에서 멈춤 (선택지 5-2·5-3)',
+      okA && r.ok === true && st.phase === 'pick' && st.pick && st.pick.pid === 'p1' && st.pick.source === 'hand' && st.pick.month === 5 && st.pick.options.slice().sort().join(',') === '5-2,5-3' && gs.actorId(st) === 'p1',
+      JSON.stringify({ okA, phase: st.phase, pick: st.pick && { pid: st.pick.pid, m: st.pick.month, o: st.pick.options } }));
+    check('고르기(a): 아직 아무 카드도 먹지 않음 · 바닥 두 장 그대로 · 손패만 한 장 줄어듦',
+      st.taken.p1.length === 0 && st.floor.includes('5-2') && st.floor.includes('5-3') && st.hands.p1.length === 9 && st.floor.length === 8,
+      JSON.stringify({ taken: st.taken.p1, floor: st.floor, hand: st.hands.p1.length }));
+    const v1 = gs.view(st, 'p1'), v2 = gs.view(st, 'p2');
+    check('고르기(a): 뷰 살균 — 차례인 p1에게만 pick(두 장)이 보이고 p2에게는 안 보임',
+      v1.pick && v1.pick.options.length === 2 && v1.pick.pid === 'p1' && !v2.pick && v2.phase === 'pick' && v2.actorId === 'p1',
+      JSON.stringify({ p1pick: v1.pick, p2pick: v2.pick, p2actor: v2.actorId }));
+    check('고르기(a): 다른 사람·바닥에 없는 패·잘못된 타입은 거부',
+      gs.action(st, 'p2', { type: 'pick', card: '5-2' }).ok === false && gs.action(st, 'p1', { type: 'pick', card: '2-2' }).ok === false && gs.action(st, 'p1', { type: 'play', card: '5-1' }).ok === false && st.phase === 'pick',
+      JSON.stringify({ phase: st.phase }));
+    const rp = gs.action(st, 'p1', { type: 'pick', card: '5-2' });
+    check('고르기(a): 5-2 선택 → 5-2·5-1만 내 먹은 패로, 5-3은 바닥에 남음',
+      rp.ok === true && st.taken.p1.includes('5-2') && st.taken.p1.includes('5-1') && !st.taken.p1.includes('5-3') && st.floor.includes('5-3') && !st.floor.includes('5-2') && st.phase === 'play' && gs.actorId(st) === 'p2',
+      JSON.stringify({ taken: st.taken.p1, floor: st.floor, phase: st.phase }));
+    check('고르기(a): 고른 뒤 덱 뒤집기까지 정상 진행(뒤집은 7-2는 바닥으로) · 카드 보존 51장 · 턴 1회',
+      st.floor.includes('7-2') && st.lastAction.drawCard === '7-2' && conserved(st) && st.turnsPlayed.p1 === 1,
+      JSON.stringify({ floor: st.floor, draw: st.lastAction.drawCard, turns: st.turnsPlayed }));
+
+    // (b) 뒤집은 패 매칭
+    const stB = freshGostop({ unit: 100 });
+    const okB = arrangeSimple(stB, {
+      floor: ['6-2', '6-3', '2-2', '4-2', '9-2', '10-2', '11-2', '12-2'],
+      hand: { p1: ['8-2'] },
+      deckTop: ['6-0'],
+    });
+    const rb = gs.action(stB, 'p1', { type: 'play', card: '8-2' });
+    check('고르기(b): 뒤집은 패가 바닥 같은 월 두 장과 만나면 phase pick(source draw)으로 멈춤',
+      okB && rb.ok === true && stB.phase === 'pick' && stB.pick && stB.pick.source === 'draw' && stB.pick.pid === 'p1' && stB.pick.options.slice().sort().join(',') === '6-2,6-3' && stB.pick.drawCard === '6-0' && stB.lastAction.drawCard === '6-0' && stB.floor.includes('8-2'),
+      JSON.stringify({ okB, phase: stB.phase, pick: stB.pick && { src: stB.pick.source, o: stB.pick.options, d: stB.pick.drawCard }, floor: stB.floor }));
+    check('고르기(b): 아직 뒤집은 패·바닥 두 장 모두 내 것이 아님',
+      !stB.taken.p1.includes('6-0') && !stB.taken.p1.includes('6-2') && !stB.taken.p1.includes('6-3') && stB.floor.includes('6-2') && stB.floor.includes('6-3'),
+      JSON.stringify(stB.taken.p1));
+    const botPickB = gs.bot(stB);
+    check('고르기(b): 봇은 pick 단계에서 {type:pick} 액션을 낸다', botPickB && botPickB.type === 'pick' && ['6-2', '6-3'].includes(botPickB.card), JSON.stringify(botPickB));
+    const rpB = gs.action(stB, 'p1', { type: 'pick', card: '6-3' });
+    check('고르기(b): 6-3 선택 → 6-3·6-0만 내 먹은 패로 · 6-2는 바닥에 남음 · 차례 p2로 넘어감',
+      rpB.ok === true && stB.taken.p1.slice().sort().join(',') === '6-0,6-3' && stB.floor.includes('6-2') && stB.phase === 'play' && gs.actorId(stB) === 'p2' && conserved(stB),
+      JSON.stringify({ taken: stB.taken.p1, floor: stB.floor, phase: stB.phase }));
+
+    // (c) 봇 가치 우선순위: 광(11-0) > 쌍피(11-1)
+    const stC = freshGostop({ unit: 100 });
+    const okC = arrangeSimple(stC, {
+      floor: ['11-0', '11-1', '2-2', '4-2', '6-2', '9-2', '10-2', '12-2'],
+      hand: { p1: ['11-2'] },
+      deckTop: ['7-2'],
+    });
+    gs.action(stC, 'p1', { type: 'play', card: '11-2' });
+    const bp = gs.bot(stC);
+    check('고르기(c): 봇은 광(11-0) > 쌍피(11-1) → 광을 고른다', okC && stC.phase === 'pick' && bp && bp.type === 'pick' && bp.card === '11-0', JSON.stringify({ phase: stC.phase, bp }));
+    const rpC = gs.action(stC, 'p1', bp);
+    check('고르기(c): 봇 선택으로 11-0·11-2가 내 먹은 패로, 11-1은 바닥에 남음',
+      rpC.ok === true && stC.taken.p1.slice().sort().join(',') === '11-0,11-2' && stC.floor.includes('11-1') && conserved(stC),
+      JSON.stringify(stC.taken.p1));
+
+    // (d) 손패 pick → 고른 뒤 뒤집은 패가 또 다른 월의 두 장과 매칭 → 두 번째 pick → 완료
+    const stD = freshGostop({ unit: 100 });
+    const okD = arrangeSimple(stD, {
+      floor: ['5-2', '5-3', '6-2', '6-3', '2-2', '4-2', '9-2', '10-2'],
+      hand: { p1: ['5-1'] },
+      deckTop: ['6-0'],
+    });
+    gs.action(stD, 'p1', { type: 'play', card: '5-1' });
+    check('고르기(d): 첫 번째 pick(손패 5월)', okD && stD.phase === 'pick' && stD.pick.source === 'hand');
+    gs.action(stD, 'p1', { type: 'pick', card: '5-3' });
+    check('고르기(d): 고른 뒤 뒤집은 6-0이 바닥 6-2·6-3과 만나 두 번째 pick(source draw)으로 멈춤',
+      stD.phase === 'pick' && stD.pick && stD.pick.source === 'draw' && stD.pick.drawCard === '6-0' && stD.pick.options.slice().sort().join(',') === '6-2,6-3' && stD.taken.p1.slice().sort().join(',') === '5-1,5-3' && stD.floor.includes('5-2') && stD.floor.includes('6-2') && stD.floor.includes('6-3'),
+      JSON.stringify({ phase: stD.phase, pick: stD.pick && { src: stD.pick.source, o: stD.pick.options, d: stD.pick.drawCard }, taken: stD.taken.p1, floor: stD.floor }));
+    gs.action(stD, 'p1', { type: 'pick', card: '6-2' });
+    check('고르기(d): 두 번째 선택 6-2 → 6-2·6-0까지 내 먹은 패 · 5-2·6-3은 바닥에 남음 · 차례 넘어감',
+      stD.phase === 'play' && gs.actorId(stD) === 'p2' && stD.taken.p1.slice().sort().join(',') === '5-1,5-3,6-0,6-2' && stD.floor.includes('5-2') && stD.floor.includes('6-3') && !stD.floor.includes('6-2') && stD.turnsPlayed.p1 === 1 && conserved(stD),
+      JSON.stringify({ phase: stD.phase, actor: gs.actorId(stD), taken: stD.taken.p1, floor: stD.floor, turns: stD.turnsPlayed }));
+
+    // (e) 바닥 두 장 중 하나를 고른 뒤 뒤집은 패가 남은 한 장과 같은 월(4장째) → 뻑이 아니라 4장 모두 내 것
+    const stE = freshGostop({ unit: 100 });
+    const okE = arrangeSimple(stE, {
+      floor: ['5-2', '5-3', '2-2', '4-2', '9-2', '10-2', '11-2', '12-2'],
+      hand: { p1: ['5-1'] },
+      deckTop: ['5-0'],
+    });
+    gs.action(stE, 'p1', { type: 'play', card: '5-1' });
+    gs.action(stE, 'p1', { type: 'pick', card: '5-2' });
+    check('고르기(e): 5-2 선택 후 뒤집은 5-0(4장째) → 뻑이 아니라 남은 5-3과 짝 → 5월 4장 전부 내 먹은 패',
+      okE && stE.ppeokCount.p1 === 0 && stE.phase === 'play' && ['5-0', '5-1', '5-2', '5-3'].every((c) => stE.taken.p1.includes(c)) && stE.floor.every((c) => getHwatu(c).m !== 5) && conserved(stE),
+      JSON.stringify({ pc: stE.ppeokCount.p1, phase: stE.phase, taken: stE.taken.p1, floor: stE.floor }));
+
+    // (f) 뻑으로 세 장 쌓인 월은 4장째를 내면 고르지 않고 폭탄(4장 싹쓸이)
+    const stF = freshGostop({ unit: 100 });
+    const okF = arrangeSimple(stF, {
+      floor: ['8-0', '8-1', '8-2', '2-2', '4-2', '9-2', '10-2', '11-2'],
+      hand: { p1: ['8-3'] },
+      deckTop: ['7-2'],
+    });
+    const rf = gs.action(stF, 'p1', { type: 'play', card: '8-3' });
+    check('고르기(f): 바닥 같은 월 3장 + 4장째 → pick 없이 폭탄(4장 싹쓸이) · phase play 유지',
+      okF && rf.ok === true && stF.phase === 'play' && ['8-0', '8-1', '8-2', '8-3'].every((c) => stF.taken.p1.includes(c)) && stF.lastAction.events.some((e) => e.includes('폭탄')) && conserved(stF),
+      JSON.stringify({ phase: stF.phase, taken: stF.taken.p1, ev: stF.lastAction.events }));
+  }
+
+  // --- 효과음 이벤트(sfx): 엔진이 재생할 소리를 view.sfx로 알려준다 ---
+  {
+    const st = freshGostop({ unit: 100 });
+    arrangeSimple(st, { floor: ['5-2', '2-2', '4-2', '6-2', '9-2', '10-2', '11-2', '12-2'], hand: { p1: ['3-2'] }, deckTop: ['7-2'] });
+    const before = gs.view(st, 'p1').sfx.seq;
+    gs.action(st, 'p1', { type: 'play', card: '3-2' });
+    const v = gs.view(st, 'p1');
+    check('효과음: 패 내기 → sfx.seq 증가 + slap/flip 이벤트 기록',
+      v.sfx && v.sfx.seq === before + 1 && v.sfx.ev.some((e) => e[0] === 'slap') && v.sfx.ev.some((e) => e[0] === 'flip'), JSON.stringify(v.sfx));
+    const st2 = freshGostop({ unit: 100 });
+    arrangeSimple(st2, { floor: ['4-0', '2-2', '3-2', '6-2', '9-2', '10-2', '11-2', '12-2'], hand: { p1: ['4-2'] }, deckTop: ['7-2'] });
+    gs.action(st2, 'p1', { type: 'play', card: '4-2' });
+    check('효과음: 짝 맞음 → match 이벤트', gs.view(st2, 'p1').sfx.ev.some((e) => e[0] === 'match'), JSON.stringify(gs.view(st2, 'p1').sfx));
+  }
+
+  // --- 🔒 카드 불변식: 무작위 봇 대전 210판(2인+3인) · 매 수마다 중복 0 · 총 48+보너스장 · 월별 정확히 4장 ---
+  {
+    function invariantCheck(st) {
+      const all = [];
+      for (const id of st.ids) all.push(...st.hands[id]);
+      all.push(...st.floor, ...st.deck);
+      for (const id of st.ids) all.push(...st.taken[id]);
+      // pick(고르기) 대기 중인 카드: 손패에서 낸 카드(hand) 또는 덱에서 뒤집은 카드(draw)
+      if (st.phase === 'pick' && st.pick) all.push(st.pick.source === 'hand' ? st.pick.handCard : st.pick.drawCard);
+      const seen = new Set();
+      const dups = [];
+      for (const c of all) { if (seen.has(c)) dups.push(c); seen.add(c); }
+      const want = 48 + st.opts.bonusCount;
+      const mc = {};
+      let bonusN = 0;
+      for (const c of seen) { const m = getHwatu(c).m; if (m >= 1 && m <= 12) mc[m] = (mc[m] || 0) + 1; else bonusN++; }
+      const monthBad = [];
+      for (let m = 1; m <= 12; m++) if (mc[m] !== 4) monthBad.push(`${m}월 ${mc[m] || 0}장`);
+      if (bonusN !== st.opts.bonusCount) monthBad.push(`보너스 ${bonusN}장(기대 ${st.opts.bonusCount})`);
+      let pickBad = false;
+      if (st.pick) pickBad = !st.pick.options.every((c) => st.floor.includes(c) && getHwatu(c).m === st.pick.month && st.floor.filter((f) => getHwatu(f).m === st.pick.month).length === 2);
+      return { ok: dups.length === 0 && all.length === want && monthBad.length === 0 && !pickBad, dups, total: all.length, want, monthBad, pickBad };
+    }
+    let okInv = true, invErr = '', moves = 0, gamesRun = 0, pickMoves = 0, ppeokEvents = 0, specialEvents = 0, bonusEvents = 0, goEvents = 0;
+    for (const n of [2, 3]) {
+      for (let k = 0; k < 105; k++) {
+        const players = makePlayers(n);
+        const st = withRng(5000 + k * 13 + n * 7, () => gs.create(players, { unit: 100, balances: balancesFor(players, 1000000), round: 0 }));
+        let iv = invariantCheck(st);
+        if (!iv.ok) { okInv = false; invErr = `초기 n=${n} k=${k}: ${JSON.stringify(iv)}`; break; }
+        let steps = 0;
+        while (st.phase !== 'done' && steps < 4000) {
+          const pid = gs.actorId(st);
+          const a = gs.bot(st);
+          if (!a) { okInv = false; invErr = `bot null n=${n} k=${k} phase=${st.phase}`; break; }
+          if (st.phase === 'pick') pickMoves++;
+          const r = gs.action(st, pid, a);
+          if (!r || r.ok === false) { okInv = false; invErr = `rejected n=${n} k=${k} step=${steps}: ${r && r.error}`; break; }
+          const ev = (st.lastAction && st.lastAction.events || []).join(' ');
+          if (ev.includes('뻑')) ppeokEvents++;
+          if (/쪽!|쓸!|폭탄|따닥/.test(ev)) specialEvents++;
+          if (ev.includes('보너스')) bonusEvents++;
+          iv = invariantCheck(st);
+          if (!iv.ok) { okInv = false; invErr = `n=${n} k=${k} step=${steps} phase=${st.phase}: ${JSON.stringify(iv)}`; break; }
+          if (st.phase === 'goStop' && st.hands[st.goStop.pid].length === 0) { okInv = false; invErr = `손패 0장인데 고/스톱 n=${n} k=${k}`; break; }
+          if (st.phase === 'goStop') goEvents++;
+          steps++; moves++;
+        }
+        if (!okInv) break;
+        if (st.phase !== 'done' || !st.result) { okInv = false; invErr = `미종료 n=${n} k=${k} steps=${steps}`; break; }
+        const sum = Object.values(st.result.deltas).reduce((a, b) => a + b, 0);
+        if (sum !== 0) { okInv = false; invErr = `제로섬 위반 n=${n} k=${k} sum=${sum}`; break; }
+        gamesRun++;
+      }
+      if (!okInv) break;
+    }
+    check('🔒 카드 불변식: 무작위 210판(2인+3인) — 매 수마다 중복 0 · 총 48+보너스장 · 월별 정확히 4장 · 제로섬',
+      okInv && gamesRun === 210, `${invErr} games=${gamesRun} moves=${moves}`);
+    check('🔒 불변식 테스트가 pick·뻑·쪽/쓸/폭탄·보너스·고/스톱 경로를 실제로 지나감',
+      pickMoves > 0 && ppeokEvents > 0 && specialEvents > 0 && bonusEvents > 0 && goEvents > 0,
+      `pick=${pickMoves} ppeok=${ppeokEvents} special=${specialEvents} bonus=${bonusEvents} gostop=${goEvents}`);
+  }
 }
 
 // ---------- 4. 월렛 (localStorage) ----------
 {
   wallet.resetAll();
-  const a = wallet.createAccount({ handle: '아빠', name: '아빠', emoji: '👨', pin: '1234' });
+  const a = wallet.createAccount({ handle: '아뻑', name: '아뻑', emoji: '👨', pin: '1234' });
   const b = wallet.createAccount({ handle: '엄마', name: '엄마', emoji: '👩', pin: '' });
   check('지갑: 계정 2개 생성', a.ok && b.ok, JSON.stringify([a, b]));
   eq('지갑: 기본 잔액 100,000', a.account.balance, 100000);
-  check('지갑: 중복 아이디 거부', !wallet.createAccount({ handle: '아빠', name: 'x' }).ok);
-  check('지갑: PIN 검증', wallet.verifyPin('아빠', '1234') && !wallet.verifyPin('아빠', '0000'));
-  const before = { a: wallet.balanceOf('아빠'), b: wallet.balanceOf('엄마') };
-  const t = wallet.transfer({ from: '아빠', to: '엄마', amount: 10000, memo: '용돈' });
+  check('지갑: 중복 아이디 거부', !wallet.createAccount({ handle: '아뻑', name: 'x' }).ok);
+  check('지갑: PIN 검증', wallet.verifyPin('아뻑', '1234') && !wallet.verifyPin('아뻑', '0000'));
+  const before = { a: wallet.balanceOf('아뻑'), b: wallet.balanceOf('엄마') };
+  const t = wallet.transfer({ from: '아뻑', to: '엄마', amount: 10000, memo: '용돈' });
   check('지갑: 송금 성공', t.ok && t.amount === 10000, JSON.stringify(t));
-  eq('지갑: 보낸 사람 잔액 −10,000', wallet.balanceOf('아빠'), before.a - 10000);
+  eq('지갑: 보낸 사람 잔액 −10,000', wallet.balanceOf('아뻑'), before.a - 10000);
   eq('지갑: 받은 사람 잔액 +10,000', wallet.balanceOf('엄마'), before.b + 10000);
-  const txA = wallet.txList('아빠')[0], txB = wallet.txList('엄마')[0];
-  check('지갑: 송금 내역 기록', txA.type === 'send' && txA.delta === -10000 && txA.memo === '용돈' && txA.peer === '엄마' && txB.type === 'receive' && txB.delta === 10000 && txB.peer === '아빠', JSON.stringify([txA, txB]));
-  const over = wallet.transfer({ from: '아빠', to: '엄마', amount: 99999999, memo: '' });
-  check('지갑: 잔액 초과 송금 거부', !over.ok && wallet.balanceOf('아빠') === before.a - 10000);
-  wallet.applyDelta('아빠', -85000, '게임', 'game');
-  eq('지갑: 게임 결과 반영 후 잔액 5,000', wallet.balanceOf('아빠'), 5000);
-  check('지갑: 1만 미만이면 리필 가능', wallet.canRefill('아빠'));
-  const rf = wallet.claimRefill('아빠');
-  check('지갑: 무료 리필 +50,000', rf.ok && wallet.balanceOf('아빠') === 55000, JSON.stringify(rf));
-  check('지갑: 1만 이상이면 리필 불가', !wallet.canRefill('아빠') && !wallet.claimRefill('아빠').ok);
-  const code = wallet.exportBackup(['아빠']);
-  wallet.deleteAccount('아빠');
-  check('지갑: 삭제 후 계정 없음', !wallet.getAccount('아빠'));
+  const txA = wallet.txList('아뻑')[0], txB = wallet.txList('엄마')[0];
+  check('지갑: 송금 내역 기록', txA.type === 'send' && txA.delta === -10000 && txA.memo === '용돈' && txA.peer === '엄마' && txB.type === 'receive' && txB.delta === 10000 && txB.peer === '아뻑', JSON.stringify([txA, txB]));
+  const over = wallet.transfer({ from: '아뻑', to: '엄마', amount: 99999999, memo: '' });
+  check('지갑: 잔액 초과 송금 거부', !over.ok && wallet.balanceOf('아뻑') === before.a - 10000);
+  wallet.applyDelta('아뻑', -85000, '게임', 'game');
+  eq('지갑: 게임 결과 반영 후 잔액 5,000', wallet.balanceOf('아뻑'), 5000);
+  check('지갑: 1만 미만이면 리필 가능', wallet.canRefill('아뻑'));
+  const rf = wallet.claimRefill('아뻑');
+  check('지갑: 무료 리필 +50,000', rf.ok && wallet.balanceOf('아뻑') === 55000, JSON.stringify(rf));
+  check('지갑: 1만 이상이면 리필 불가', !wallet.canRefill('아뻑') && !wallet.claimRefill('아뻑').ok);
+  const code = wallet.exportBackup(['아뻑']);
+  wallet.deleteAccount('아뻑');
+  check('지갑: 삭제 후 계정 없음', !wallet.getAccount('아뻑'));
   const imp = wallet.importBackup(code);
-  check('지갑: 백업 코드 복원', imp.ok && imp.added.length === 1 && wallet.balanceOf('아빠') === 55000 && wallet.verifyPin('아빠', '1234'), JSON.stringify(imp));
+  check('지갑: 백업 코드 복원', imp.ok && imp.added.length === 1 && wallet.balanceOf('아뻑') === 55000 && wallet.verifyPin('아뻑', '1234'), JSON.stringify(imp));
   check('지갑: 잘못된 백업 코드 거부', !wallet.importBackup('not-a-code').ok);
-  check('지갑: 아이디 형식 검증', wallet.validateHandle('a') !== null && wallet.validateHandle('아빠') !== null && wallet.validateHandle('새아이디') === null && wallet.validateHandle('bad id!') !== null);
+  check('지갑: 아이디 형식 검증', wallet.validateHandle('a') !== null && wallet.validateHandle('아뻑') !== null && wallet.validateHandle('새아이디') === null && wallet.validateHandle('bad id!') !== null);
 }
 
 // ---------- 4-2. 🏦 은행장 (지정 · 지급/회수/조정/리셋 · 장부 · 정산표) ----------
 {
   wallet.resetAll();
-  const a1 = wallet.createAccount({ handle: '아빠', name: '아빠', emoji: '👨', pin: '1234' });
-  check('은행장: 첫 계정이 자동으로 은행장', a1.ok && wallet.getBankerId() === '아빠' && wallet.isBanker('아빠'));
+  const a1 = wallet.createAccount({ handle: '아뻑', name: '아뻑', emoji: '👨', pin: '1234' });
+  check('은행장: 첫 계정이 자동으로 은행장', a1.ok && wallet.getBankerId() === '아뻑' && wallet.isBanker('아뻑'));
   wallet.createAccount({ handle: '엄마', name: '엄마', emoji: '👩', pin: '' });
-  check('은행장: 두 번째 계정은 은행장이 아님', !wallet.isBanker('엄마') && wallet.getBankerId() === '아빠' && wallet.getBanker().name === '아빠');
+  check('은행장: 두 번째 계정은 은행장이 아님', !wallet.isBanker('엄마') && wallet.getBankerId() === '아뻑' && wallet.getBanker().name === '아뻑');
   check('은행장: PIN 확인(4자리)', wallet.verifyPin(wallet.getBankerId(), '1234') && !wallet.verifyPin(wallet.getBankerId(), '0000'));
   check('은행장: 다른 계정으로 변경', wallet.setBanker('엄마').ok && wallet.getBankerId() === '엄마');
   check('은행장: 없는 계정 지정 거부', !wallet.setBanker('없는사람').ok);
-  wallet.setBanker('아빠');
+  wallet.setBanker('아뻑');
   // 코인 지급(발행)
   const m1 = wallet.bankMint('엄마', 5000, '판돈 지원');
-  check('은행장 지급: +5,000코인 · 잔액 105,000', m1.ok && m1.balance === 105000 && wallet.balanceOf('엄마') === 105000 && wallet.balanceOf('아빠') === 100000);
+  check('은행장 지급: +5,000코인 · 잔액 105,000', m1.ok && m1.balance === 105000 && wallet.balanceOf('엄마') === 105000 && wallet.balanceOf('아뻑') === 100000);
   check('은행장 지급: 장부에 bank_mint 기록', wallet.txList('엄마')[0].type === 'bank_mint' && wallet.txList('엄마')[0].delta === 5000 && wallet.txList('엄마')[0].memo === '판돈 지원');
   // 코인 회수(차감, 0 미만 방지)
   const r1 = wallet.bankReclaim('엄마', 99999999, '회수');
@@ -535,23 +890,23 @@ function eq(name, a, b) { check(name, a === b, `got ${JSON.stringify(a)} expecte
   check('은행장 조정: 감소 방향 delta 음수', wallet.txList('엄마')[0].delta === 6500);
   // 새 판 초기화
   const rst = wallet.bankReset(100000);
-  check('은행장 초기화: 모두 기본 100,000으로', rst.ok && rst.amount === 100000 && wallet.balanceOf('아빠') === 100000 && wallet.balanceOf('엄마') === 100000);
+  check('은행장 초기화: 모두 기본 100,000으로', rst.ok && rst.amount === 100000 && wallet.balanceOf('아뻑') === 100000 && wallet.balanceOf('엄마') === 100000);
   check('은행장 초기화: bank_reset 기록', wallet.txList('엄마')[0].type === 'bank_reset' && wallet.txList('엄마')[0].delta === 20000);
   // 전체 은행 장부
   const led = wallet.bankLedger(30);
   check('전체 은행 장부: 지급·회수·조정·초기화 기록 포함', ['bank_mint', 'bank_reclaim', 'bank_adjust', 'bank_reset'].every((t) => led.some((x) => x.type === t)) && led.length >= 4);
-  wallet.transfer({ from: '아빠', to: '엄마', amount: 10000, memo: '용돈' });
+  wallet.transfer({ from: '아뻑', to: '엄마', amount: 10000, memo: '용돈' });
   const led2 = wallet.bankLedger(30);
-  check('전체 은행 장부: 가족 송금 기록도 이름과 함께 포함', led2.some((x) => x.type === 'send' && x.name === '아빠') && led2.some((x) => x.type === 'receive' && x.name === '엄마'));
+  check('전체 은행 장부: 가족 송금 기록도 이름과 함께 포함', led2.some((x) => x.type === 'send' && x.name === '아뻑') && led2.some((x) => x.type === 'receive' && x.name === '엄마'));
   // 가족별 손익 정산표
-  wallet.bankMint('아빠', 25000, '테스트');
+  wallet.bankMint('아뻑', 25000, '테스트');
   wallet.bankReclaim('엄마', 40000, '테스트');
   const sm = wallet.settlementSummary();
-  const rowA = sm.rows.find((r) => r.id === '아빠'), rowE = sm.rows.find((r) => r.id === '엄마');
+  const rowA = sm.rows.find((r) => r.id === '아뻑'), rowE = sm.rows.find((r) => r.id === '엄마');
   check('손익 정산표: 잔액·기본 100,000 대비 손익', sm.baseline === 100000 && rowA.balance === 115000 && rowA.net === 15000 && rowE.balance === 70000 && rowE.net === -30000, JSON.stringify(sm.rows));
   check('손익 정산표: 합계·총손익', sm.total === 185000 && sm.netTotal === -15000);
   // 은행장 계정 삭제 시 다음 계정이 자동 승계
-  wallet.deleteAccount('아빠');
+  wallet.deleteAccount('아뻑');
   check('은행장 계정 삭제 → 남은 계정이 은행장 승계', wallet.getBankerId() === '엄마');
 }
 
@@ -689,12 +1044,179 @@ for (const game of GAMES) {
   const v6 = bj.view(st6, 'p1');
   check('뷰 살균: 블랙잭 — 딜러 2번째 카드 숨김', v6.dealer[1] === null && v6.dealer[0] !== null, JSON.stringify(v6.dealer));
 
-  // 짝맞추기: 안 뒤집힌 카드 미노출
+  // 짝맞추기: 안 뒤집힌 카드 미노출 (한 번이라도 뒤집었던 카드 포함 — #10)
   const mem = GAME_BY_ID.memory;
   const st7 = mem.create(players.slice(0, 2), { size: 'hard' });
   const v7 = mem.view(st7, 'p1');
   const hidden = v7.cards.filter((c) => !c.open && c.e !== null).length;
   check('뷰 살균: 짝맞추기 — 뒤집히지 않은 카드 미노출', hidden === 0);
+  // 두 장을 뒤졌다 틀리면 즉시 닫고, 다음 사람 뷰에 어떤 그림도 남지 않는다
+  let mism = null;
+  for (let i = 0; i < st7.cards.length && !mism; i++) for (let j = i + 1; j < st7.cards.length && !mism; j++) if (st7.cards[i].e !== st7.cards[j].e) mism = [i, j];
+  mem.action(st7, 'p1', { type: 'flip', i: mism[0] });
+  mem.action(st7, 'p1', { type: 'flip', i: mism[1] });
+  const v7b = mem.view(st7, 'p2');
+  check('짝맞추기: 틀린 두 장은 바로 닫혀서 다음 사람 뷰에 그림·open이 없다 (#10)',
+    v7b.cards.every((c) => !c.open && c.e === null && !('known' in c)) && v7b.log.some((l) => l.t.includes('틀렸어요')), JSON.stringify(v7b.cards.slice(mism[0], mism[0] + 1)));
+  // 한 번 본 카드도 그림을 다시 보여 주지 않는다
+  mem.action(st7, 'p2', { type: 'flip', i: mism[0] });
+  const v7c = mem.view(st7, 'p2');
+  check('짝맞추기: 첫 장만 뒤집힌 순간, 나머지(예전에 봤던 카드 포함)는 모두 e=null',
+    v7c.cards.filter((c) => c.open).length === 1 && v7c.cards.filter((c) => !c.open && c.e !== null).length === 0);
+
+  // 원카드: 7을 내기 전에는 지정 무늬가 없다 (#9)
+  const st8 = oc.create(players.slice(0, 2), {});
+  check('원카드: 시작 시 suitOverride=null · activeSuit는 실제 바닥 무늬(조커면 null)',
+    st8.suitOverride === null && requiredSuit(st8) === (getCard(st8.discard[0]).joker ? null : getCard(st8.discard[0]).s), JSON.stringify({ top: st8.discard[0], rs: requiredSuit(st8) }));
+  const v8 = oc.view(st8, 'p1');
+  check('원카드: 시작 뷰에 가짜 지정 무늬(♠)가 없다', v8.suitOverride === null, JSON.stringify({ suitOverride: v8.suitOverride, activeSuit: v8.activeSuit }));
+}
+
+// ---------- 8. 트럼프 카드 그래픽·원카드 규칙·섯다 190조합·프로필·PIN 로그인 (#8 #9 #11 #12 #15) ----------
+{
+  // ---- #8/#11: 54장 전체 카드 SVG 검사 ----
+  {
+    const ids = deck54();
+    const bad = [], badAce = [], badCorner = [];
+    for (const id of ids) {
+      const c = getCard(id);
+      const svg = cardSVG(id);
+      if (!svg || /undefined|NaN/.test(svg)) bad.push(id);
+      if (c.r === 14) {
+        // A는 가운데에 큰 무늬 글자 하나만 (얼굴 이모지 undefined 금지)
+        const m = svg.match(/font-size="80"[^>]*>([^<]+)</);
+        if (!m || m[1] !== SUITS[c.s].sym) badAce.push([id, m && m[1]]);
+      }
+      if (c.r) {
+        const label = RANK_LABEL[c.r];
+        // 모서리 라벨이 위/아래 두 번, 같은 좌표(12)로 들어간다 → '10' 두 글자도 카드 안에 들어옴
+        const hits = svg.split(`>${label}</text>`).length - 1;
+        if (hits < 2) badCorner.push([id, label, hits]);
+        if (!svg.includes('<g transform="translate(120 168) rotate(180)">')) badCorner.push([id, 'no-mirror']);
+      }
+    }
+    check('트럼프 54장 SVG: undefined/NaN 글자 없음 (#8)', bad.length === 0, JSON.stringify(bad));
+    check('A 4장(♠♥♦♣A): 가운데에 큰 무늬 글자 — undefined 제거 (#8)', badAce.length === 0, JSON.stringify(badAce));
+    check('모든 카드 모서리 인덱스 위·아래 2곳에 같은 좌표로 들어가 10도 안 넘침 (#11)', badCorner.length === 0, JSON.stringify(badCorner.slice(0, 5)));
+    const svg10 = cardSVG('10H');
+    check('♥10: 왼쪽 위·오른쪽 아래 모두 x=12(반전) 기준이라 카드 밖으로 나가지 않음',
+      (svg10.match(/<text x="12" y="34"/g) || []).length === 2 && !svg10.includes('x="106"'));
+  }
+
+  // ---- #9: 원카드 낼 수 있는 카드 규칙 ----
+  {
+    const mk = (top, so = null) => ({ discard: [top], suitOverride: so, pendingAttack: 0 });
+    check('원카드: 바닥 ♥Q — ♥5(같은 무늬) ✓ · Q♠(같은 숫자) ✓ · 3♣ ✗',
+      isPlayable(mk('QH'), '5H') && isPlayable(mk('QH'), 'QS') && !isPlayable(mk('QH'), '3C'));
+    check('원카드: 바닥 ♥A 공격 카드 — ♥Q 낼 수 있음 (예전엔 지정 무늬 ♠ 때문에 막혔음)',
+      requiredSuit(mk('AH')) === 'H' && isPlayable(mk('AH'), 'QH') && !isPlayable(mk('AH'), 'QC'));
+    check('원카드: 바닥이 조커면 무늬 지정 없음 · 아무 카드나 가능',
+      requiredSuit(mk('CJ')) === null && isPlayable(mk('CJ'), '3C') && isPlayable(mk('BJ'), '4D') && isPlayable(mk('CJ'), '9S'));
+    check('원카드: 7을 내고 고른 무늬가 있을 때만 지정 무늬 적용',
+      isPlayable(mk('7H', 'S'), '3S') && !isPlayable(mk('7H', 'S'), '3H') && !isPlayable(mk('7H', 'S'), '3D'));
+    check('원카드: 공격 카드(2·A·조커)·7은 언제나 낼 수 있음',
+      isPlayable(mk('QH'), '2C') && isPlayable(mk('QH'), 'AS') && isPlayable(mk('QH'), '7D') && isPlayable(mk('QH'), 'CJ'));
+    // 7을 내면 suit 페이즈로 가고, 고른 뒤에만 suitOverride가 생긴다
+    const oc = GAME_BY_ID.onecard;
+    const players = makePlayers(2);
+    const st = oc.create(players, {});
+    // 바닥을 7로, 첫 사람 손에 7이 아닌 같은 무늬 카드를 넣어 7을 내게 한다
+    st.discard = ['7D'];
+    st.suitOverride = null;
+    st.hands.p1 = ['2S', '5D', '9C', '4H', '6S', '8C', 'JH'];
+    st.curIdx = 0; st.dir = 1; st.nextIdx = 1; st.pendingAttack = 0; st.phase = 'play';
+    check('원카드: 7 내기 전엔 같은 무늬(♦)나 공격 카드만 playable (5♦·2♠·4♥·A 없음)',
+      isPlayable(st, '5D') && isPlayable(st, '2S') && !isPlayable(st, '4H') && !isPlayable(st, 'JH'));
+    const r7 = oc.action(st, 'p1', { type: 'play', card: '2S' });
+    check('원카드: 공격 카드 2♠ 내기 성공', r7.ok === true && st.pendingAttack === 2);
+  }
+
+  // ---- #12: 섯다 20장 전체 조합 190가지 전수 검사 + 특수패 ----
+  {
+    const deck20 = seotdaDeck20();
+    check('섯다 덱 20장: 1월=1-0(광)+1-2(피) · 3월=3-0(광)+3-2(피) · 8월=8-0(광)+8-1(열)',
+      deck20.length === 20 && new Set(deck20).size === 20 &&
+      deck20.includes('1-0') && deck20.includes('1-2') && getHwatu('1-0').kind === 'gwang' && getHwatu('1-2').kind === 'pi' &&
+      deck20.includes('3-0') && deck20.includes('3-2') && getHwatu('3-0').kind === 'gwang' && getHwatu('3-2').kind === 'pi' &&
+      deck20.includes('8-0') && deck20.includes('8-1') && getHwatu('8-0').kind === 'gwang' && getHwatu('8-1').kind === 'yeol',
+      JSON.stringify(deck20));
+    check('섯다 덱 20장: 각 월 정확히 2장(1~10월)', (() => { const c = {}; deck20.forEach((id) => { const m = getHwatu(id).m; c[m] = (c[m] || 0) + 1; }); return Object.keys(c).length === 10 && Object.values(c).every((v) => v === 2); })());
+    // 독립적인 참조 판정기로 190조합 모두 대조
+    const ref = (a, b) => {
+      const ca = getHwatu(a), cb = getHwatu(b); const lo = Math.min(ca.m, cb.m), hi = Math.max(ca.m, cb.m);
+      const g = (x, y) => ca.kind === 'gwang' && cb.kind === 'gwang' && lo === x && hi === y;
+      if (ca.m === cb.m) return { kind: 'ttang', base: 700 + ca.m };
+      if (g(3, 8)) return { kind: 'gwang38', base: 1000 };
+      if (g(1, 8)) return { kind: 'gwang18', base: 900 };
+      if (g(1, 3)) return { kind: 'gwang13', base: 900 };
+      const yeol = (m) => (ca.m === m && ca.kind === 'yeol') || (cb.m === m && cb.kind === 'yeol');
+      if ((ca.m === 4 || cb.m === 4) && (ca.m === 7 || cb.m === 7) && yeol(4) && yeol(7)) return { kind: 'amhaeng', base: 501 };
+      if ((ca.m === 3 || cb.m === 3) && (ca.m === 7 || cb.m === 7) && yeol(7)) return { kind: 'ttangjabi', base: 500 };
+      if ((ca.m === 4 || cb.m === 4) && (ca.m === 9 || cb.m === 9)) return { kind: yeol(4) && yeol(9) ? 'munggusa' : 'gusa', base: 503 };
+      const mid = { '1-2': 610, '1-4': 600, '1-9': 590, '1-10': 580, '4-10': 570, '4-6': 560 };
+      const mk2 = `${lo}-${hi}`;
+      if (mid[mk2] != null) return { kind: 'mid', base: mid[mk2] };
+      const k = (ca.m + cb.m) % 10;
+      return { kind: 'kkeut', base: 500 + k, k };
+    };
+    let mismatch = [], gwangBad = [];
+    for (let i = 0; i < deck20.length; i++) for (let j = i + 1; j < deck20.length; j++) {
+      const e = evalSeotda([deck20[i], deck20[j]]);
+      const r = ref(deck20[i], deck20[j]);
+      if (e.base !== r.base) mismatch.push([deck20[i], deck20[j], e.name, e.base, r.base]);
+      const ca = getHwatu(deck20[i]), cb = getHwatu(deck20[j]);
+      if (ca.kind === 'gwang' && cb.kind === 'gwang') {
+        const lo = Math.min(ca.m, cb.m), hi = Math.max(ca.m, cb.m);
+        const want = lo === 3 && hi === 8 ? '38광땡' : lo === 1 && hi === 8 ? '18광땡' : '13광땡';
+        if (e.name !== want) gwangBad.push([deck20[i], deck20[j], e.name]);
+      }
+    }
+    check('섯다 190조합 전수: 점수(base)가 참조 판정기와 모두 일치', mismatch.length === 0, JSON.stringify(mismatch.slice(0, 3)));
+    check('섯다 광땡 3조합: 3-0+8-0=38광땡 · 1-0+8-0=18광땡 · 1-0+3-0=13광땡 (#12)',
+      gwangBad.length === 0 && evalSeotda(['3-0', '8-0']).name === '38광땡' && evalSeotda(['8-0', '3-0']).name === '38광땡' && evalSeotda(['1-0', '8-0']).name === '18광땡' && evalSeotda(['1-0', '3-0']).name === '13광땡', JSON.stringify(gwangBad));
+    // 특수패·땡·끗 대표값
+    eq('섯다 3-0+8-0 → 38광땡 (3끗 아님)', evalSeotda(['3-0', '8-0']).name, '38광땡');
+    eq('섯다 3-2+8-1(3월 피+8월 열끗) → 1끗', evalSeotda(['3-2', '8-1']).name, '1끗');
+    eq('섯다 5-0+8-1 → 3끗', evalSeotda(['5-0', '8-1']).name, '3끗');
+    eq('섯다 3-0+10-2 → 3끗 (3+10=13)', evalSeotda(['3-0', '10-2']).name, '3끗');
+    eq('섯다 6-0+7-2 → 3끗', evalSeotda(['6-0', '7-2']).name, '3끗');
+  }
+
+  // ---- #15: 프로필 수정은 계정을 새로 만들지 않는다 · 아이디+PIN 로그인 ----
+  {
+    wallet.resetAll();
+    const a = wallet.createAccount({ handle: '수아파파', name: '수아파파', emoji: '👨', pin: '1234' });
+    const id0 = a.account.id;
+    wallet.setActive(id0);
+    wallet.applyDelta(id0, 5000, '테스트 보너스', 'bonus');
+    const before = JSON.parse(JSON.stringify(wallet.getAccount(id0)));
+    const r1 = wallet.updateAccount(id0, { name: '수아파파2', handle: '수아파파', emoji: '🦊', pin: '1234' });
+    const after1 = wallet.getAccount(id0);
+    check('프로필 수정: 이모지·이름 변경 → 같은 id · 이모지/이름만 바뀜 (#15)', r1.ok && after1.id === id0 && after1.emoji === '🦊' && after1.name === '수아파파2');
+    check('프로필 수정: 코인·내역·은행장·PIN 그대로 유지',
+      after1.balance === before.balance && after1.tx.length === before.tx.length && wallet.isBanker(id0) && after1.pin === '1234' && wallet.getActiveId() === id0);
+    const r2 = wallet.updateAccount(id0, { handle: '수아파파new' });
+    const after2 = wallet.getAccount(id0);
+    check('프로필 수정: 핸들(아이디)을 바꿔도 계정 id·코인·내역·은행장 그대로 (자리 연결 안 끊김)',
+      r2.ok && after2.id === id0 && after2.handle === '수아파파new' && after2.balance === before.balance && after2.tx.length === before.tx.length && wallet.isBanker(id0));
+    check('프로필 수정: 계정 수가 늘지 않음 (새 계정 생성 없음)', wallet.accounts().length === 1);
+    // 아이디 + PIN 4자리 로그인 → 같은 계정 그대로
+    const lg = wallet.loginAccount('수아파파new', '1234');
+    check('PIN 로그인: 기존 아이디 + PIN → 같은 계정 복귀 (코인·내역 그대로)',
+      lg.ok && lg.account.id === id0 && lg.account.balance === before.balance && lg.account.tx.length === before.tx.length && lg.account.emoji === '🦊');
+    check('PIN 로그인: @를 붙여도 되고 대소문자 무시', wallet.loginAccount('@수아파파new', '1234').ok === true);
+    check('PIN 로그인: 틀린 PIN · 빈 PIN 거부 (오류 문구 안내)',
+      wallet.loginAccount('수아파파new', '0000').ok === false && /PIN/.test(wallet.loginAccount('수아파파new', '0000').error) && wallet.loginAccount('수아파파new', '').ok === false);
+    check('PIN 로그인: 없는 아이디 거부 · 계정 수 그대로 1개', wallet.loginAccount('없는아이디', '1234').ok === false && wallet.accounts().length === 1);
+    const lg2 = wallet.loginAccount('수아파파new', '1234');
+    wallet.setActive(lg2.account.id);
+    check('PIN 로그인 후 활성 계정 = 같은 계정', wallet.getActiveId() === id0 && wallet.getActive().balance === before.balance);
+    // 은행장이 자기 계정 잔액도 수정 (#17)
+    wallet.bankAdjust(id0, 77777, '은행장 조정');
+    check('은행장: 자기 계정 잔액 수정 가능 (77,777코인) · 내역에 bank_adjust 기록',
+      wallet.balanceOf(id0) === 77777 && wallet.txList(id0)[0].type === 'bank_adjust' && wallet.txList(id0)[0].delta === 77777 - before.balance);
+    wallet.resetAll();
+  }
 }
 
 // ---------- 결과 공개 ----------

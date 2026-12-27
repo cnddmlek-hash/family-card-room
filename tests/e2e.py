@@ -52,8 +52,11 @@ NEXT_MOVE_JS = r"""() => {
   };
   const ret = (el, css) => { const all = q(css); return { kind: 'nth', css, i: all.indexOf(el) }; };
   if (game === 'gostop') {
+    // 바닥 두 장 중 고르기(pick) → 카드 고르기 버튼부터
+    const pick = q('#game-root .cardbtn.pickable').filter(ok);
+    if (pick.length) return ret(pick[0], '#game-root .cardbtn.pickable');
     const able = btnList.filter(ok);
-    if (able.length) { const stop = able.find(b => b.dataset.act.includes('stop')); const pick = stop || able[0]; return ret(pick, '#game-root .btn-row button'); }
+    if (able.length) { const stop = able.find(b => b.dataset.act.includes('stop')); const pickb = stop || able[0]; return ret(pickb, '#game-root .btn-row button'); }
     const cards = q('#game-root .cardbtn').filter(ok);
     if (cards.length) return ret(cards[0], '#game-root .cardbtn');
     return { kind: 'wait' };
@@ -173,6 +176,7 @@ with sync_playwright() as p:
     pg.wait_for_timeout(400)
     check("아빠 계정 생성(기본 100,000코인)", balances(pg).get('아빠') == 100000, balances(pg))
     check("로비에 아빠 자리 표시", pg.locator('.seat-row').count() == 1 and '아빠' in pg.locator('#room-panel').inner_text())
+    check("상단바 효과음 토글(🔊) 표시", pg.locator('[data-top="sound"]').count() == 1)
     no_overflow(pg, '로비(모바일)')
     pg.screenshot(path=os.path.join(OUT, 'lobby-mobile-1seat.png'))
 
@@ -235,10 +239,22 @@ with sync_playwright() as p:
         retries += 1
     check("고스톱 시작: 가림막 표시", pg.locator('.curtain').count() == 1)
     pg.screenshot(path=os.path.join(OUT, 'gostop-curtain.png'))
-    res, steps = play_until_done(pg, '고스톱', shot='gostop-board.png', shot_after_steps=3)
+    res, steps = play_until_done(pg, '고스톱', shot='gostop-e2e-board.png', shot_after_steps=3)
     check("고스톱 완주 + 결과 표시", res['phase'] == 'done' and res['result'] is not None and res['title'] is not None, res)
     pg.screenshot(path=os.path.join(OUT, 'gostop-result.png'))
-    # 결과 닫고 방으로
+    # 레이아웃 검사: 상대 먹은 패(위) → 바닥(가운데) → 내 먹은 패 → 내 손패(아래), 먹은 패 3칸 정렬(광|열·띠|피)
+    struct = pg.evaluate("""() => {
+      const root = document.querySelector('#game-root'); if (!root) return null;
+      const q = (s) => root.querySelector(s);
+      const top = (el) => el ? el.getBoundingClientRect().top : null;
+      const opp = q('.gs-opps'), tb = q('.gs-table'), mine = q('.gs-mine'), hand = q('.myhand-wrap');
+      if (!opp || !tb || !mine || !hand) return { missing: true };
+      return { opp: top(opp), tb: top(tb), mine: top(mine), hand: top(hand),
+        cols: mine.querySelectorAll('.gs-tg').length, subs: mine.querySelectorAll('.gs-tg-sub').length,
+        labels: [...mine.querySelectorAll('.gs-tg-label')].map((x) => x.textContent.trim()) };
+    }""")
+    check("고스톱 레이아웃: 상대 먹은패 → 바닥 → 내 먹은패 → 내 손패 순서", bool(struct) and not struct.get('missing') and struct['opp'] < struct['tb'] < struct['mine'] < struct['hand'], struct)
+    check("고스톱 내 먹은 패: 광 | 열·띠 | 피 3칸 분리 + 라벨(광/열/띠/피)", bool(struct) and struct.get('cols') == 3 and struct.get('subs') == 2 and len(struct.get('labels', [])) == 4 and struct['labels'][0].startswith('광') and struct['labels'][1].startswith('열') and struct['labels'][2].startswith('띠') and struct['labels'][3].startswith('피'), struct)
     pg.locator('.result-modal [data-res="lobby"]').click()
     pg.wait_for_timeout(350)
     bal_after_gostop = balances(pg)
@@ -268,6 +284,8 @@ with sync_playwright() as p:
     # ---------- 6. 원카드 ----------
     open_start(pg, 'onecard', pin='1234')
     pg.wait_for_timeout(250)
+    oc0 = pg.evaluate("() => { const v = window.__fcr.S.session.view; return { so: v.suitOverride, top: v.top, as: v.activeSuit, joker: v.topIsJoker }; }")
+    check("원카드 시작: 가짜 지정 무늬 없음 (suitOverride null · 조커면 activeSuit null)", oc0['so'] is None and (oc0['joker'] or oc0['as'] == oc0['top'][-1]), oc0)
     res, steps = play_until_done(pg, '원카드', shot='onecard-mobile.png', shot_after_steps=4)
     check("원카드 완주 + 결과 표시", res['phase'] == 'done' and res['result'] is not None, res)
     no_overflow(pg, '원카드 게임 화면(모바일)')
@@ -279,6 +297,13 @@ with sync_playwright() as p:
     pg.wait_for_timeout(250)
     res, steps = play_until_done(pg, '짝맞추기', shot='memory-board.png', shot_after_steps=3)
     check("짝맞추기 완주 + 결과 표시", res['phase'] == 'done' and res['result'] is not None, res)
+    # 틀린 카드가 반투명으로 남지 않는다: 노출된 카드(open)는 항상 그림이 있고, 덮인 카드는 ? 만 보인다
+    memchk = pg.evaluate("""() => {
+      const btns = [...document.querySelectorAll('#game-root .memcard')];
+      return { ghosts: btns.filter((b) => b.classList.contains('ghost')).length,
+        badLeak: btns.filter((b) => !b.classList.contains('face') && !b.classList.contains('matched') && b.querySelector('.mem-emoji') && b.textContent.trim() !== '?').length };
+    }""")
+    check("짝맞추기: 유령(ghost) 카드 없음 · 뒤집히지 않은 카드에 그림 누출 없음", memchk['ghosts'] == 0 and memchk['badLeak'] == 0, memchk)
     pg.locator('.result-modal [data-res="lobby"]').click()
     pg.wait_for_timeout(300)
 
