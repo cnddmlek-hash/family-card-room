@@ -1,6 +1,6 @@
 // app.js — 가족 카드방 메인 컨트롤러 (로비 · 지갑 · 게임 진행 · 온라인 방 · 결과 정산)
 import { esc, fmt, uid, timeAgo, BOT_PROFILES, logHtml } from './core.js';
-import { toast, showModal, closeAllModals } from './ui.js';
+import { toast, showModal, closeAllModals, hasOpenModal, closeTopModal } from './ui.js';
 import * as audio from './audio.js';
 import * as wallet from './wallet.js';
 import { GAMES, GAME_BY_ID } from './games/index.js';
@@ -1588,7 +1588,7 @@ function startGame(gameId, opts = {}, meta = {}) {
   const s = {
     sid: ++sidSeq, gameId, game, opts: { ...opts }, round, state, view: null,
     spectators: bench,
-    viewerId: null, unveiledId: null, resultApplied: false, resultModalShown: false, botTimer: null, revealTimer: null, pauseTimer: null, curtainDelayDone: false, sfxSeq: -1,
+    viewerId: null, unveiledId: null, resultApplied: false, resultModalShown: false, botTimer: null, revealTimer: null, pauseTimer: null, curtainDelayDone: false, flipPauseKey: null, sfxSeq: -1,
   };
   S.session = s; S.screen = 'game'; S.curtain = false;
   audio.play('shuffle', 0);
@@ -1674,6 +1674,24 @@ function localSync() {
         localSync();
       }, st.revealMs || 1200);
     }
+    return;
+  }
+  // 고스톱: 방금 턴이 '뒤집은(두 번째) 패로 먹은 턴'이면 다음 차례 전에 2.2초 동안 판(뒤집은 패 + 먹은 결과)을 그대로 보여 준다
+  // (봇 턴·사람 턴 모두 — 두 번째 카드가 무엇을 먹었는지 볼 시간을 준다)
+  const gsLa = game.id === 'gostop' ? st.lastAction : null;
+  const gsFlipAte = !!(gsLa && gsLa.drawCard && gsLa.drawTook && gsLa.drawTook.length);
+  const flipKey = gsFlipAte ? `${st.turnIdx}|${st.log.length}|${gsLa.pid}` : null;
+  if (flipKey && st.phase !== 'done' && s.flipPauseKey !== flipKey) {
+    s.flipPauseKey = flipKey;
+    s.curtainDelayDone = true;
+    s.botThinking = null; s.botPendingActor = null;
+    s.viewerId = null; s.view = game.view(st, null); S.curtain = false;
+    renderGameScreen();
+    clearTimeout(s.pauseTimer);
+    s.pauseTimer = setTimeout(() => {
+      if (S.session !== s || S.screen !== 'game' || S.mode !== 'local') return;
+      localSync();
+    }, 2200);
     return;
   }
   // 고스톱: 다음 사람 가림막을 띄우기 전에 방금 판(낸 패 → 뒤집은 패 → 먹은 패)을 1.25초 천천히 보여 준다
@@ -2310,11 +2328,60 @@ function openJoinConfirm(code) {
   };
 }
 
+// ============================================================
+// 폰 뒤로가기 버튼(하드웨어·제스처) — 앱을 바로 닫지 않고 안에서 한 단계씩 되돌아간다
+// ============================================================
+// 가드 히스토리 항목을 하나 얹어 두면, 뒤로가기가 앱 밖으로 나가기 전에 popstate가 먼저 온다.
+//   ① 열린 모달이 있으면 → 맨 위 모달만 닫기
+//   ② 게임 중이면 → 로비(← 방)로 돌아가기
+//   ③ 로비면 → "한 번 더 누르면 놀이방이 닫혀요" 토스트, 2초 안에 한 번 더 누르면 실제로 나가기
+const NAV_GUARD_STATE = { fcrGuard: true };
+let lastLobbyBackAt = 0;
+
+function pushNavGuard() {
+  try { history.pushState(NAV_GUARD_STATE, '', location.href); } catch (e) { /* ignore */ }
+}
+
+function onBackPressed() {
+  // ① 모달이 열려 있으면 맨 위 모달만 닫고 가드 복구 (닫을 수 없는 온보딩·로딩 모달은 그대로 둔다)
+  if (hasOpenModal()) {
+    lastLobbyBackAt = 0;
+    closeTopModal();
+    pushNavGuard();
+    return;
+  }
+  // ② 게임 중이면 로비로 (방·자리·온라인 연결은 그대로 유지)
+  if (S.screen === 'game') {
+    lastLobbyBackAt = 0;
+    toast('🏠 방으로 돌아왔어요', 'info', 1600);
+    backToLobby();
+    pushNavGuard();
+    return;
+  }
+  // ③ 로비에서 — 두 번 누르면 나가기
+  const now = Date.now();
+  if (lastLobbyBackAt && now - lastLobbyBackAt <= 2000) {
+    lastLobbyBackAt = 0;
+    // 가드가 빠진 기본 항목에 서 있으므로 한 단계 더 나가면 탭/앱이 닫힌다
+    try { history.back(); } catch (e) { /* ignore */ }
+    return;
+  }
+  lastLobbyBackAt = now;
+  toast('한 번 더 누르면 놀이방이 닫혀요', 'info', 2000);
+  pushNavGuard();
+}
+
+function initBackNavigation() {
+  if (!history.state || !history.state.fcrGuard) pushNavGuard();
+  window.addEventListener('popstate', onBackPressed);
+}
+
 function boot() {
   loadLocal();
   ensureSeatForActive();
   renderTopbar();
   renderLobby();
+  initBackNavigation();
   // 공통 UI 탭 소리 (#7): 게임 조작 버튼(#game-root)은 게임별 효과음이 따로 난다
   document.addEventListener('pointerdown', (e) => {
     const b = e.target && e.target.closest ? e.target.closest('button, [role="button"], .cardbtn, .chip-btn, .acc-pick') : null;

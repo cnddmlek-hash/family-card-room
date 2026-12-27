@@ -120,13 +120,28 @@ function noWinner(st, reason) {
   st.log.push({ t: `🌫️ ${reason} — 점수 정산 없이 끝났어요.`, k: 'info' });
 }
 
+// 덱이 비었으면 버린 패 맨 위 1장만 남기고 나머지를 섞어 새 덱으로 올린다.
+// (예전에는 덱이 0장이면 '덱에서 뽑기'가 막히고, 봇들이 버린 패만 계속 집어 다시 버리는 무한 루프가 났다)
+export function recycleDiscard(st) {
+  if (st.deck.length || st.discard.length <= 1) return false;
+  const top = st.discard[st.discard.length - 1];
+  const rest = st.discard.slice(0, -1);
+  st.deck = shuffle(rest);
+  st.discard = [top];
+  st.recycleCount = (st.recycleCount || 0) + 1;
+  st.log.push({ t: `♻️ 덱이 비어 버린 패 ${rest.length}장을 섞어 새 덱으로 만들었어요.`, k: 'info' });
+  return true;
+}
+
 function nextTurn(st) {
   st.sel = {};
   st.drawn = null;
+  st.drawnFrom = null;
   st.turnCount = (st.turnCount || 0) + 1;
   if (st.turnCount > 240) { noWinner(st, '오래 끌어 무승부'); return; }
   st.turnIdx = (st.turnIdx + 1) % st.ids.length;
   st.phase = 'draw';
+  recycleDiscard(st); // 차례가 넘어갈 때 덱이 비어 있으면 바로 버린 패를 섞어 채워 둔다
 }
 
 function afterMeld(st, pid) {
@@ -195,17 +210,19 @@ export default {
     const nm = st.names[pid];
     if (st.phase === 'draw') {
       if (a.type !== 'draw') return { ok: false, error: '먼저 덱이나 버린 패에서 한 장 가져와요.' };
+      recycleDiscard(st); // 덱이 0장인 상태로 뽑기 차례가 와도 버린 패를 새 덱으로 올려 뽑을 수 있게
       if (a.from === 'discard') {
         if (!st.discard.length) return { ok: false, error: '버린 패가 없어요.' };
         const c = st.discard.pop();
-        hand.push(c); st.drawn = c; st.sel[pid] = []; st.phase = 'action';
+        hand.push(c); st.drawn = c; st.drawnFrom = 'discard'; st.sel[pid] = []; st.phase = 'action';
         st.log.push({ t: `${nm} 님이 버린 패 ${cardName(c)}를 가져왔어요.`, k: 'info' });
         return { ok: true };
       }
       if (!st.deck.length) return { ok: false, error: '덱에 카드가 없어요. 버린 패를 가져와 주세요.' };
       const c = st.deck.pop();
-      hand.push(c); st.drawn = c; st.sel[pid] = []; st.phase = 'action';
+      hand.push(c); st.drawn = c; st.drawnFrom = 'deck'; st.sel[pid] = []; st.phase = 'action';
       st.log.push({ t: `${nm} 님이 덱에서 1장 뽑았어요.`, k: 'info' });
+      recycleDiscard(st); // 방금 마지막 장을 뽑아 덱이 비었으면 곧바로 버린 패를 섞어 채운다
       return { ok: true };
     }
     if (a.type === 'select') {
@@ -248,6 +265,7 @@ export default {
       st.discard.push(card);
       st.sel[pid] = [];
       st.drawn = null;
+      st.drawnFrom = null;
       st.log.push({ t: `${nm} 님이 ${cardName(card)} 버렸어요.`, k: 'info' });
       if (st.hands[pid].length === 0) return finish(st, pid, true);
       nextTurn(st);
@@ -266,6 +284,7 @@ export default {
     const pid = st.ids[st.turnIdx];
     const hand = st.hands[pid];
     if (st.phase === 'draw') {
+      recycleDiscard(st);
       const top = st.discard[st.discard.length - 1];
       if (top && botWouldUse(st, pid, hand, top)) return { type: 'draw', from: 'discard' };
       if (st.deck.length) return { type: 'draw', from: 'deck' };
@@ -280,8 +299,11 @@ export default {
       const c = hand.find((x) => canAttachTo(m, x));
       if (c) return { type: 'attach', meldId: m.id, card: c };
     }
-    let best = hand[0], bestV = -1;
-    for (const c of hand) {
+    // 방금 버린 패에서 집어온 카드를 그대로 다시 버리지 않는다 (♠J 무한 되받기·되버리기 루프 방지)
+    const fromDiscard = st.drawnFrom === 'discard' ? st.drawn : null;
+    const pool = hand.length > 1 && fromDiscard ? hand.filter((c) => c !== fromDiscard) : hand;
+    let best = pool[0], bestV = -1;
+    for (const c of pool) {
       const v = hulaPoint(c) + Math.random() * 0.5;
       if (v > bestV) { bestV = v; best = c; }
     }
