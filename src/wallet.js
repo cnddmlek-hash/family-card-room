@@ -394,3 +394,111 @@ export function settlementSummary(baseline = START_BALANCE) {
   const netTotal = rows.reduce((s, r) => s + r.net, 0);
   return { baseline: base, rows, total, netTotal };
 }
+
+// ============================================================
+// 🛰️ 서버(card.soocare.kr) 계정 미러 — 폰·태블릿이 같은 계정·코인·내역을 쓴다
+// ============================================================
+const LOCALBAK_KEY = 'fcr_wallet_local_v1';
+
+function readLocalBackup() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LOCALBAK_KEY) || '[]');
+    return Array.isArray(raw) ? raw : [];
+  } catch (e) { return []; }
+}
+function writeLocalBackup(list) {
+  try { localStorage.setItem(LOCALBAK_KEY, JSON.stringify(list)); } catch (e) { /* ignore */ }
+}
+
+/** 이 기기에만 있던(서버에 없는) 로컬 계정 목록 — 마이그레이션 후보 */
+export function localBackupList() { return readLocalBackup(); }
+export function removeLocalBackup(id) {
+  writeLocalBackup(readLocalBackup().filter((x) => x.id !== id));
+}
+
+function fromServerAccount(sa) {
+  return {
+    id: sa.id,
+    handle: sa.handle || sa.id,
+    name: sa.name || sa.id,
+    emoji: sa.avatar || sa.emoji || '🙂',
+    pin: '',
+    balance: Number.isFinite(Number(sa.balance)) ? Number(sa.balance) : 0,
+    createdAt: sa.createdAt || Date.now(),
+    updatedAt: sa.updatedAt || Date.now(),
+    srv: true,
+    tx: [],
+  };
+}
+
+/** 서버 계정 목록으로 지갑을 교체한다. 이 기기에만 있던 로컬 계정은 백업해 둔다(코인 보존). */
+export function replaceWithServerAccounts(serverAccounts, bankerId, opts = {}) {
+  const st = load();
+  const list = Array.isArray(serverAccounts) ? serverAccounts : [];
+  const serverIds = new Set(list.map((a) => a.id));
+  // 1) 서버에 없는 로컬 계정은 백업 목록으로 보관 (마이그레이션 도우미에서 다시 꺼내 쓴다)
+  const localOnly = st.accounts.filter((a) => !a.srv && !serverIds.has(a.id));
+  if (localOnly.length) {
+    const cur = readLocalBackup();
+    const map = new Map(cur.map((x) => [x.id, x]));
+    for (const a of localOnly) {
+      map.set(a.id, { id: a.id, handle: a.handle, name: a.name, emoji: a.emoji, pin: a.pin || '', balance: a.balance });
+    }
+    writeLocalBackup([...map.values()]);
+  }
+  // 2) 서버 계정으로 교체 (이미 서버로 옮긴 계정은 백업에서 제거)
+  const prevActive = st.activeId;
+  st.accounts = list.map(fromServerAccount);
+  if (readLocalBackup().some((b) => serverIds.has(b.id))) {
+    writeLocalBackup(readLocalBackup().filter((b) => !serverIds.has(b.id)));
+  }
+  // 3) 은행장 · 대표 계정
+  st.bankerId = bankerId || (st.accounts[0] ? st.accounts[0].id : null);
+  const want = opts.activeId || prevActive;
+  st.activeId = (want && st.accounts.some((a) => a.id === want)) ? want : (st.accounts[0] ? st.accounts[0].id : null);
+  save();
+  return st.accounts;
+}
+
+/** 서버에서 바뀐 계정만 합친다 (송금·리필·은행장·프로필·WS wallet 방송) */
+export function mergeServerAccounts(list, bankerId) {
+  const st = load();
+  for (const sa of Array.isArray(list) ? list : []) {
+    if (!sa || !sa.id) continue;
+    let a = st.accounts.find((x) => x.id === sa.id);
+    if (!a) {
+      a = fromServerAccount(sa);
+      st.accounts.push(a);
+    } else {
+      a.srv = true;
+      a.handle = sa.handle || a.handle || a.id;
+      a.name = sa.name || a.name;
+      a.emoji = sa.avatar || sa.emoji || a.emoji;
+      if (Number.isFinite(Number(sa.balance))) a.balance = Number(sa.balance);
+      a.updatedAt = sa.updatedAt || a.updatedAt;
+    }
+  }
+  if (bankerId !== undefined && bankerId !== null) st.bankerId = bankerId;
+  save();
+  return st.accounts;
+}
+
+/** 서버 원장(최신순)을 계정별 입출금 내역(tx)으로 채운다 */
+export function applyServerLedger(ledger) {
+  const st = load();
+  const byId = new Map(st.accounts.map((a) => [a.id, a]));
+  for (const a of st.accounts) if (a.srv) a.tx = [];
+  for (const row of Array.isArray(ledger) ? ledger : []) {
+    const acc = byId.get(row.accountId);
+    if (!acc) continue;
+    acc.tx.push({ ts: row.ts, delta: row.delta, type: row.type, memo: row.memo || '', peer: row.peer || null, bal: row.balanceAfter });
+  }
+  for (const a of st.accounts) {
+    if (!a.srv) continue;
+    a.tx.sort((x, y) => y.ts - x.ts);
+    if (a.tx.length > 80) a.tx.length = 80;
+  }
+  save();
+}
+
+export function isServerAccount(id) { const a = getAccount(id); return !!(a && a.srv); }

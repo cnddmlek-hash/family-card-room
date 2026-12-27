@@ -893,3 +893,51 @@ button.rc-code.rc-copy:active span { transform: translateY(2px); box-shadow: 0 1
 .pg-cards { display: flex; gap: 3px; margin: 4px 0 3px; flex-wrap: nowrap; }
 .pg-desc { font-size: 11.5px; font-weight: 700; color: var(--ink2); line-height: 1.4; }
 .pg-foot { margin-top: 9px; font-size: 11.5px; font-weight: 700; color: var(--ink2); background: #FFF3E4; border-radius: 12px; padding: 6px 9px; line-height: 1.45; }
+
+/* ============================================================
+   fcr-v6 — 놀이방 서버(card.soocare.kr) 연결 상태 · 계정 이관
+   ============================================================ */
+.srv-pill {
+  flex: 0 0 auto; min-height: 34px; padding: 0 9px; border-radius: 999px;
+  border: 2px solid var(--line); background: #fff; font-size: 11.5px; font-weight: 900;
+  white-space: nowrap; cursor: pointer; box-shadow: var(--shadow-sm); color: var(--ink2);
+}
+.brand { flex: 0 0 auto; }
+.brand-name { white-space: nowrap; }
+.btn-wallet { white-space: nowrap; flex: 0 0 auto; }
+.coin-chip { flex: 0 1 auto; min-width: 0; }
+.coin-txt { min-width: 0; }
+.coin-txt b, .coin-txt i { white-space: nowrap; }
+.srv-pill.srv-online { border-color: #9BD4AC; background: #EAF7EE; color: #1D6B3B; }
+.srv-pill.srv-checking { border-color: #E8D6A8; background: #FFF8E1; color: #7A5A00; }
+.srv-pill.srv-offline { border-color: #E6D6C4; background: #FBF4EC; color: var(--ink2); }
+.srv-pill:active { transform: scale(.96); }
+.srv-banner .btn-row { margin-top: 6px; }
+.srv-migrate-box .mig-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.mig-row, .srv-acc { display: flex; align-items: center; gap: 8px; background: #fff; border: 1.5px solid var(--line); border-radius: 12px; padding: 6px 8px; }
+.mig-row .acc-txt, .srv-acc .acc-txt { flex: 1; min-width: 0; text-align: left; }
+.mig-row .acc-txt b, .srv-acc .acc-txt b { font-size: 13.5px; display: block; }
+.mig-row .acc-txt i, .srv-acc .acc-txt i { font-style: normal; font-size: 11.5px; color: var(--muted); font-weight: 600; }
+.srv-hero { border-radius: 14px; padding: 10px 12px; text-align: center; background: #FBF4EC; border: 1.5px solid var(--line); }
+.srv-hero.srv-online { background: #EAF7EE; border-color: #9BD4AC; color: #1D6B3B; }
+.srv-hero .srv-state { font-weight: 900; font-size: 15px; }
+.srv-hero .srv-url { font-size: 11.5px; color: var(--muted); margin-top: 2px; word-break: break-all; }
+@media (max-width: 430px) {
+  .srv-pill { font-size: 9.5px; padding: 0 5px; min-height: 28px; letter-spacing: -0.2px; }
+  .sound-btn { width: 32px; height: 32px; font-size: 14px; }
+  .btn-wallet { padding: 0 7px; font-size: 12px; }
+  .coin-chip { padding: 2px 6px 2px 2px; gap: 3px; }
+  .coin-av { width: 28px; height: 28px; font-size: 16px; }
+  .coin-txt b { max-width: 44px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+  .coin-txt i { font-size: 11px; }
+}
+@media (max-width: 375px) {
+  #topbar { gap: 4px; }
+  .top-right { gap: 3px; }
+  .brand-name { font-size: 15px; }
+  .brand-emoji { font-size: 21px; }
+  .coin-txt b, .coin-av { display: none; }
+  .coin-chip { padding: 4px 8px; }
+  .srv-pill { font-size: 9px; padding: 0 4px; }
+  .btn-wallet { padding: 0 6px; font-size: 11.5px; }
+}
