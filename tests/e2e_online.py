@@ -103,7 +103,14 @@ try:
         ctxB = b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, locale='ko-KR')
         A = ctxA.new_page(); B = ctxB.new_page()
         for tag, pg in (('A', A), ('B', B)):
-            pg.on("console", lambda m, tag=tag: errors.append(f"{tag} console: {m.text}") if m.type == "error" else None)
+            def on_console(m, tag=tag):
+                if m.type != "error":
+                    return
+                # fcr-v7: 신규 가입은 먼저 로그인을 시도(404)한 뒤 가입한다 — 예상된 4xx 네트워크 로그는 제외
+                if re.search(r'Failed to load resource: the server responded with a status of (409|401|404)', m.text):
+                    return
+                errors.append(f"{tag} console: {m.text}")
+            pg.on("console", on_console)
             pg.on("pageerror", lambda e, tag=tag: errors.append(f"{tag} pageerror: {e}"))
 
         qsrv = '?server=' + urllib.parse.quote(SRV, safe='')

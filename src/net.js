@@ -45,6 +45,8 @@ export function openRoomSocket(handlers = {}) {
         if (to !== undefined && to !== null && to !== '') m.to = to;
         return conn.send(m);
       },
+      // fcr-v7: 짧은 채팅·이모티콘 — 받는 사람을 지정하지 않아 방 전체(관전자 포함)에 방송된다
+      chat(data) { return conn.relay(data); },
       sendState(state) { return conn.send({ type: 'state', state }); },
       leave() { return conn.send({ type: 'leave' }); },
       ping(ts) { return conn.send({ type: 'ping', ts: ts ?? Date.now() }); },

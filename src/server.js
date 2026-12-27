@@ -156,14 +156,16 @@ export async function registerOrLogin({ handle, name, emoji, pin }) {
   const id = String(handle || '').trim().replace(/^@+/, '');
   const p = String(pin || '').trim();
   const nm = String(name || '').trim() || id;
-  let mode = 'register';
+  // fcr-v7: 아이디뿐 아니라 닉네임(이름)으로도, 4자리 숫자 코드(PIN)만 맞으면 로그인된다.
+  // 서버 /api/auth/login 은 아이디·처음 만든 닉네임을 모두 찾는다 → 먼저 로그인부터 시도하고, 없을 때만 새로 만든다.
+  let mode = 'login';
   let res;
   try {
-    res = await api.api.register({ id, name: nm, avatar: emoji || '🙂', pin: p });
+    res = await api.api.login({ id, pin: p });
   } catch (e) {
-    if (e && e.code === 'HANDLE_TAKEN') {
-      mode = 'login';
-      res = await api.api.login({ id, pin: p });
+    if (e && e.code === 'ACCOUNT_NOT_FOUND') {
+      mode = 'register';
+      res = await api.api.register({ id, name: nm, avatar: emoji || '🙂', pin: p });
     } else {
       throw e;
     }
@@ -175,6 +177,16 @@ export async function registerOrLogin({ handle, name, emoji, pin }) {
   await syncAll({ activeId: res.account.id });
   const acc = wallet.getAccount(res.account.id) || res.account;
   return { ok: true, mode, account: acc, bankerId: res.bankerId };
+}
+
+/** 닉네임·이모지 자유 변경 — 서버 계정 id·코인·내역·은행장은 절대 바뀌지 않는다 (POST /api/profile/update) */
+export async function updateProfile({ name, avatar } = {}) {
+  const patch = {};
+  if (name !== undefined) patch.name = String(name || '').trim();
+  if (avatar !== undefined) patch.avatar = avatar;
+  const res = await api.api.profileUpdate(patch);
+  mergeAccounts([res.account], res.bankerId);
+  return res;
 }
 
 /** 이 기기에만 있던 기존 로컬 계정을 서버에 등록(또는 이미 있으면 로그인)하고 잔액을 이관한다 */

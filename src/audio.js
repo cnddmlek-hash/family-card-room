@@ -365,6 +365,11 @@ const SOUNDS = {
     tone(t + 0.05, { type: 'triangle', f0: 980, f1: 620, expo: true, slide: 0.05, dur: 0.06, gain: 0.12 });
     burst(t, { ft: 'highpass', f0: 4200, dur: 0.018, gain: 0.1 });
   },
+  // fcr-v7 채팅·이모티콘 말풍선 팝: 아주 가볍게 톡 튀는 한 음 (게임 효과음을 가리지 않음)
+  chatpop(t) {
+    tone(t, { type: 'sine', f0: 620, f1: 1040, expo: true, slide: 0.05, dur: 0.07, gain: 0.16, attack: 0.002 });
+    tone(t + 0.03, { type: 'triangle', f0: 1240, f1: 940, expo: true, slide: 0.04, dur: 0.05, gain: 0.06 });
+  },
   // 짝맞추기 틀림: 부드러운 내려가는 '부-웁' (아프지 않은 신호)
   boop(t) {
     tone(t, { type: 'sine', f0: 440, f1: 300, slide: 0.14, dur: 0.16, gain: 0.2 });
@@ -379,7 +384,7 @@ const VIB = {
   streak: [8, 18, 10], ding: [10, 20, 12], coin: 8, coinrain: [15, 25, 15, 25, 40],
   chip: 8, wrong: [18, 35, 18], deal: 10, fold: 6,
   win: [30, 45, 30, 45, 90], naga: 30, stop: 18, tap: 0, shuffle: 0,
-  bisang: [20, 35, 20, 35, 45], steal: [8, 18, 8], stone: 14, pop: 8, boop: [10, 22],
+  bisang: [20, 35, 20, 35, 45], steal: [8, 18, 8], stone: 14, pop: 8, boop: [10, 22], chatpop: 6,
 };
 
 export function vibrateFor(name) {

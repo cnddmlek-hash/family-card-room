@@ -233,7 +233,10 @@ try:
         # ============================================================
         A.locator('.btn-wallet').first.click(); A.wait_for_timeout(250)
         A.locator('#wallet-body [data-w="edit"][data-id="수아파파"]').click(); A.wait_for_timeout(300)
-        check('폰 A: 서버 계정 수정 폼 — 아이디 readonly · PIN 입력칸 없음', A.locator('#af-handle').get_attribute('readonly') is not None and A.locator('#af-pin').count() == 0)
+        check('폰 A: 서버 계정 수정 폼 — 닉네임·이모지 자유 변경 · 로그인 아이디 칩 · 4자리 코드 칩(입력칸 없음)',
+              A.locator('#af-name').is_editable() and A.locator('#af-handle').count() == 0
+              and A.locator('#af-login-id').inner_text().strip() == '@수아파파'
+              and A.locator('#af-pin-code').count() == 1 and A.locator('#af-pin').count() == 0)
         A.locator('#af-emojis .emoji-btn[data-emoji="🦊"]').click()
         A.locator('[data-af="save"]').click()
         ok = wait_fn(A, "() => window.__fcr.wallet.getAccount('수아파파').emoji === '🦊'", 6000)

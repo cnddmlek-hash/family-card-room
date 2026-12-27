@@ -33,16 +33,22 @@ export function findByHandle(handle) {
   if (!h) return null;
   return accounts().find((a) => String(a.handle || '').toLowerCase() === h || String(a.id || '').toLowerCase() === h) || null;
 }
-// 아이디 + PIN 4자리로 기존 계정에 그대로 들어간다 (#15). 계정을 새로 만들지 않는다.
+// 닉네임/아이디 + 4자리 숫자 코드(PIN)로 기존 계정에 그대로 들어간다 (#15). 계정을 새로 만들지 않는다.
+// fcr-v7: 아이디뿐 아니라 지금 닉네임(이름)으로도, 4자리 숫자 코드만 맞으면 로그인된다.
 export function loginAccount(handle, pin = '') {
   const h = String(handle || '').trim().replace(/^@/, '');
-  if (!h) return { ok: false, error: '아이디를 입력해 주세요.' };
-  const acc = findByHandle(h);
+  if (!h) return { ok: false, error: '닉네임/아이디를 입력해 주세요.' };
+  let acc = findByHandle(h);
+  if (!acc) {
+    const byName = accounts().filter((a) => String(a.name || '').toLowerCase() === h.toLowerCase());
+    if (byName.length === 1) acc = byName[0];
+    else if (byName.length > 1) return { ok: false, error: '같은 이름이 여러 개예요. 처음 만든 아이디를 넣어 주세요.' };
+  }
   if (!acc) return { ok: false, error: '그 아이디는 아직 없어요. 새 아이디로 만들어 주세요.' };
   const p = String(pin || '').trim();
   if (acc.pin) {
-    if (!p) return { ok: false, error: `이미 있는 아이디예요. @${acc.handle} 계정의 PIN 4자리를 입력하면 코인·기록 그대로 이어서 쓸 수 있어요.` };
-    if (p !== acc.pin) return { ok: false, error: 'PIN이 맞지 않아요. 다시 확인해 주세요.' };
+    if (!p) return { ok: false, error: `이미 있는 아이디예요. @${acc.handle} 계정의 4자리 숫자 코드(PIN)를 입력하면 코인·기록 그대로 이어서 쓸 수 있어요.` };
+    if (p !== acc.pin) return { ok: false, error: '4자리 숫자 코드(PIN)가 맞지 않아요. 다시 확인해 주세요.' };
   }
   return { ok: true, account: acc };
 }
@@ -81,9 +87,9 @@ export function createAccount({ handle, name, emoji, pin = '' }) {
   const h = String(handle || '').trim().replace(/^@/, '');
   const err = validateHandle(h);
   if (err) return { ok: false, error: err };
-  const nm = String(name || '').trim() || h;
+  const nm = String(name || '').trim().slice(0, 16) || h;
   const p = String(pin || '').trim();
-  if (p && !/^\d{4}$/.test(p)) return { ok: false, error: 'PIN은 숫자 4자리로 입력하거나 비워 두세요.' };
+  if (p && !/^\d{4}$/.test(p)) return { ok: false, error: '접속 코드(PIN)는 숫자 4자리로 입력하거나 비워 두세요.' };
   const st = load();
   const acc = {
     id: h, handle: h, name: nm, emoji: emoji || '🙂', pin: p,
@@ -101,11 +107,12 @@ export function createAccount({ handle, name, emoji, pin = '' }) {
 export function updateAccount(id, patch = {}) {
   const acc = getAccount(id);
   if (!acc) return { ok: false, error: '계정을 찾을 수 없어요.' };
-  if (patch.name !== undefined) acc.name = String(patch.name).trim() || acc.handle;
+  // 닉네임(이름)은 언제든 자유롭게 바꾼다 — 내부 id·handle·코인·내역·은행장은 그대로
+  if (patch.name !== undefined) acc.name = String(patch.name).trim().slice(0, 16) || acc.handle;
   if (patch.emoji !== undefined) acc.emoji = patch.emoji || acc.emoji;
   if (patch.pin !== undefined) {
     const p = String(patch.pin || '').trim();
-    if (p && !/^\d{4}$/.test(p)) return { ok: false, error: 'PIN은 숫자 4자리로 입력해 주세요.' };
+    if (p && !/^\d{4}$/.test(p)) return { ok: false, error: '접속 코드(PIN)는 숫자 4자리로 입력해 주세요.' };
     acc.pin = p;
   }
   if (patch.handle !== undefined) {

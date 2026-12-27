@@ -139,6 +139,7 @@ function renderLobby() {
   renderTopbar();
   const scr = $('#screen');
   const tab = S.mode === 'local' ? S.tab : 'online';
+  const chatFocus = captureChatFocus();
   scr.innerHTML = `
     <div class="lobby">
       <section class="hero">
@@ -170,6 +171,7 @@ function renderLobby() {
       </div>
     </div>`;
   scr.onclick = onLobbyClick;
+  restoreChatBar(chatFocus);
 }
 
 function localRoomHtml() {
@@ -230,7 +232,7 @@ function onlineRoomHtml() {
         <button class="btn btn-sage" data-lobby="online-join">참여</button>
       </div>
       <div class="hint-box">${srv.isOnline()
-        ? (logged ? '💡 놀이방 서버를 거쳐 연결돼요. 폰·태블릿 어디서든 방 코드만 알면 들어와요!' : '🔐 온라인 방은 놀이방 서버에 로그인해야 만들어요. 위의 ⚪ 지갑에서 아이디 + 4자리 PIN으로 로그인해 주세요.')
+        ? (logged ? '💡 놀이방 서버를 거쳐 연결돼요. 폰·태블릿 어디서든 방 코드만 알면 들어와요!' : '🔐 온라인 방은 놀이방 서버에 로그인해야 만들어요. 💰 지갑에서 닉네임/아이디 + 4자리 숫자 코드(PIN)로 로그인해 주세요.')
         : '⚪ 지금은 오프라인 모드예요. 온라인 방은 놀이방 서버에 연결됐을 때 만들 수 있어요. 지금은 한 기기에서 돌려가며 즐겨 주세요!'}</div>
       ${savedRoomBannerHtml()}`;
   }
@@ -269,7 +271,8 @@ function onlineRoomHtml() {
       <button class="btn btn-ghost" data-lobby="banker">🏦 은행장 · 잔액 수정</button>
       <button class="btn btn-ghost" data-lobby="wallet">💰 지갑 · 코인 나누기</button>
       <button class="btn btn-ghost danger" data-lobby="leave-room">🚪 ${isHost ? '방 닫기' : '방 나가기'}</button>
-    </div>`;
+    </div>
+    ${chatBarHtml()}`;
 }
 
 function roomLink(code) {
@@ -340,6 +343,15 @@ function closeLoading() { if (S.loadingModal) { S.loadingModal.close(); S.loadin
 function hostProfile() {
   const a = wallet.getActive();
   return { id: 'host', name: a ? a.name : '방장', emoji: a ? a.emoji : '👑', handle: a ? a.handle : '', coins: a ? a.balance : 0, isHost: true, isBot: false, connected: true };
+}
+
+// 닉네임·이모지를 바꾸면 온라인 방의 내 참가자 칸도 바로 새 프로필로 (호스트는 방 전체에 방송)
+function refreshMyProfileInRoom() {
+  if (!S.online) return;
+  const acc = wallet.getActive(); if (!acc) return;
+  const meP = S.online.players.find((p) => p.id === S.online.meId);
+  if (meP) { meP.name = acc.name; meP.emoji = acc.emoji; }
+  if (S.mode === 'host') broadcastRoom();
 }
 
 // ---------- 온라인 방 기억 (#16): 탭을 잠시 비우거나 새로고침해도 그 방으로 돌아온다 ----------
@@ -789,6 +801,7 @@ function onHostData(peerId, msg) {
     if (p) { p.coins = Math.max(0, Math.round(Number(msg.balance) || 0)); broadcastRoom(); if (S.screen === 'lobby') renderLobby(); }
     return;
   }
+  if (msg.t === 'chat') { receiveChat(msg); return; }
   if (msg.t === 'transfer') { hostHandleTransfer(peerId, msg); return; }
   if (msg.t === 'rematch') {
     const s = S.session;
@@ -879,6 +892,7 @@ function onGuestData(msg) {
     return;
   }
   if (msg.t === 'toast') { toast(msg.text || '', msg.kind || 'info', 3200); return; }
+  if (msg.t === 'chat') { receiveChat(msg); return; }
   if (msg.t === 'receive') { guestHandleReceive(msg); return; }
   if (msg.t === 'game') { onGuestGame(msg); return; }
   if (msg.t === 'bankApply') { onGuestBankApply(msg); return; }
@@ -980,7 +994,7 @@ function renderWalletBody() {
   const mySrvId = srv.loggedAccountId();
   const whNote = loggedIn
     ? `${sp.text} · <b>@${esc(mySrvId)}</b> 계정으로 로그인됨 — 폰·태블릿이 같은 계정·코인·내역을 써요`
-    : (online ? `${sp.text} · 아직 서버 로그인이 안 됐어요 — 아이디 + 4자리 PIN으로 로그인하면 폰·태블릿이 이어져요` : `${sp.text} · 이 기기의 브라우저(localStorage)에만 저장돼요 — 서버 없음`);
+    : (online ? `${sp.text} · 아직 서버 로그인이 안 됐어요 — 닉네임/아이디 + 4자리 숫자 코드(PIN)로 로그인하면 폰·태블릿이 이어져요` : `${sp.text} · 이 기기의 브라우저(localStorage)에만 저장돼요 — 서버 없음`);
   const mismatch = (loggedIn && acc.id !== mySrvId)
     ? `<div class="hint-box warn">ℹ️ 이 기기는 <b>@${esc(mySrvId)}</b> 계정으로 로그인돼 있어요. 서버 송금·리필·은행장은 로그인한 계정으로 처리돼요.</div>` : '';
   const localBak = wallet.localBackupList().filter((b) => !wallet.getAccount(b.id));
@@ -1453,19 +1467,24 @@ function openAccountForm(existingId = null, opts = {}) {
   let emoji = existing ? existing.emoji : '🙂';
   let busy = false;
   const pinLabel = existing
-    ? (srvEdit ? '' : 'PIN 4자리 (비우면 PIN 없음)')
-    : (online ? 'PIN 4자리 (필수 · 폰·태블릿 로그인에 사용)' : 'PIN 4자리 (선택 · 코인 지출 보호)');
+    ? '🔑 내 접속 코드(4자리 PIN · 비우면 없음)'
+    : (online ? '🔑 내 접속 코드(4자리 숫자 PIN · 필수)' : '🔑 내 접속 코드(4자리 PIN · 선택 · 코인 지출 보호)');
   const body = `
-    ${opts.first ? `<div class="welcome-note">🎉 놀이방에 오신 걸 환영해요!<br>내 아이디를 만들면 <b>기본 100,000코인</b>을 드려요.${online ? '<br>🟢 놀이방 서버에 연결됐어요 — 아이디 + 4자리 PIN이면 폰·태블릿에서 같은 계정·코인으로 이어서 써요.' : ''}</div>` : ''}
-    <label class="fld"><span>이름 (화면에 보여요)</span><input id="af-name" type="text" maxlength="12" placeholder="예: 아빠" value="${existing ? esc(existing.name) : ''}"></label>
-    <label class="fld"><span>아이디 (한글·영문·숫자 2~12자${srvEdit ? ' · 서버 계정은 바꿀 수 없어요' : ''})</span><input id="af-handle" type="text" maxlength="12" placeholder="예: 아빠, choi" value="${existing ? esc(existing.handle) : ''}" ${srvEdit ? 'readonly' : ''}></label>
-    <div class="fld"><span>프로필 이모지</span><div class="emoji-grid" id="af-emojis">${wallet.AVATARS.map((e) => `<button type="button" class="emoji-btn ${e === emoji ? 'sel' : ''}" data-emoji="${e}">${e}</button>`).join('')}</div></div>
-    ${srvEdit ? '<div class="modal-note">🔒 PIN은 서버에 로그인할 때 확인해요. 프로필(이름·이모지)을 바꿔도 아이디·코인·내역·은행장은 그대로예요.</div>' : `<label class="fld"><span>${pinLabel}</span><input id="af-pin" type="password" inputmode="numeric" maxlength="4" placeholder="예: 1234" value="${existing ? esc(existing.pin || '') : ''}"></label>`}
-    ${existing ? '' : `<div class="modal-note">🔑 이미 만든 아이디가 있으면 그 아이디와 PIN 4자리만 맞추면 그 계정(코인·기록·은행장) 그대로 이어서 써요.${online ? ' 서버에 없던 아이디면 새 계정으로 등록돼요.' : ''}</div>`}
+    ${opts.first ? `<div class="welcome-note">🎉 놀이방에 오신 걸 환영해요!<br>내 아이디를 만들면 <b>기본 100,000코인</b>을 드려요.${online ? '<br>🟢 놀이방 서버에 연결됐어요 — 닉네임/아이디 + 4자리 숫자 코드(PIN)면 폰·태블릿에서 같은 계정·코인으로 이어서 써요.' : ''}</div>` : ''}
+    <label class="fld"><span>닉네임/아이디 (자유 변경 · 화면에 보여요)</span><input id="af-name" type="text" maxlength="16" placeholder="예: 아빠" value="${existing ? esc(existing.name) : ''}"></label>
+    ${srvEdit
+      ? `<div class="fld"><span>로그인 아이디 (처음 만든 그대로)</span><div class="ro-val" id="af-login-id"><b>@${esc(existing.handle)}</b></div></div>`
+      : `<label class="fld"><span>로그인 아이디 (한글·영문·숫자 2~12자${existing ? ' · 자유 변경' : ''})</span><input id="af-handle" type="text" maxlength="12" placeholder="예: 아빠, choi" value="${existing ? esc(existing.handle) : ''}"></label>`}
+    <div class="fld"><span>프로필 이모지 (자유 변경)</span><div class="emoji-grid" id="af-emojis">${wallet.AVATARS.map((e) => `<button type="button" class="emoji-btn ${e === emoji ? 'sel' : ''}" data-emoji="${e}">${e}</button>`).join('')}</div></div>
+    ${srvEdit
+      ? `<div class="fld"><span>🔑 내 접속 코드(4자리 PIN)</span><div class="ro-val pin-code" id="af-pin-code"><span class="pin-dots">••••</span><small>로그인할 때 쓰는 숫자 4자리 코드예요</small></div></div>
+         <div class="modal-note">✏️ 닉네임/아이디·이모지는 <b>언제든 자유롭게</b> 바꿀 수 있어요. 바꾼 닉네임으로도 로그인돼요!<br>처음 만든 로그인 아이디 <b>@${esc(existing.handle)}</b> · 🪙 코인 · 내역 · 🏦 은행장은 그대로 유지돼요.</div>`
+      : `<label class="fld"><span>${pinLabel}</span><input id="af-pin" type="password" inputmode="numeric" maxlength="4" placeholder="예: 1234" value="${existing ? esc(existing.pin || '') : ''}"></label>`}
+    ${existing ? '' : `<div class="modal-note">💡 이름은 언제든 바꿀 수 있어요 · 로그인은 아이디(또는 지금 닉네임)와 <b>4자리 숫자 코드</b>만 기억하세요!<br>🔑 이미 만든 아이디가 있으면 그 아이디와 4자리 숫자 코드만 맞추면 그 계정(코인·기록·은행장) 그대로 이어서 써요.${online ? ' 서버에 없던 아이디면 새 계정으로 등록돼요.' : ''}</div>`}
     <div class="form-err" id="af-err"></div>
     <div class="btn-row"><button type="button" class="btn btn-ghost" data-af="cancel">취소</button><button type="button" class="btn btn-primary big" data-af="save">${existing ? '저장' : (online ? '만들기 / 로그인' : '만들기')}</button></div>
     ${opts.first ? '<button type="button" class="link-btn" data-af="skip">건너뛰고 둘러보기</button>' : ''}`;
-  const m = showModal({ title: existing ? '가족 아이디 수정' : (online ? '가족 아이디 만들기 / 로그인' : '새 가족 아이디 만들기'), emoji: '🪪', body, dismissible: !opts.first, className: 'form-modal', onClose: () => { if (opts.first && !opts._done) { /* 닫기 불가 */ } } });
+  const m = showModal({ title: existing ? (srvEdit ? '내 프로필 · 닉네임 바꾸기' : '가족 아이디 수정') : (online ? '가족 아이디 만들기 / 로그인' : '새 가족 아이디 만들기'), emoji: '🪪', body, dismissible: !opts.first, className: 'form-modal', onClose: () => { if (opts.first && !opts._done) { /* 닫기 불가 */ } } });
   $('.modal-x', m.el)?.remove();
   m.body.querySelector('#af-emojis').onclick = (e) => {
     const b = e.target.closest('[data-emoji]'); if (!b) return;
@@ -1488,19 +1507,20 @@ function openAccountForm(existingId = null, opts = {}) {
       return;
     }
     const name = m.body.querySelector('#af-name').value.trim();
-    const handle = m.body.querySelector('#af-handle').value.trim().replace(/^@/, '');
+    const handleEl = m.body.querySelector('#af-handle');
+    const handle = handleEl ? handleEl.value.trim().replace(/^@/, '') : (existing ? existing.handle : '');
     const pin = (m.body.querySelector('#af-pin') ? m.body.querySelector('#af-pin').value : '').trim();
     const errEl = m.body.querySelector('#af-err');
     if (existing) {
-      if (!name) { errEl.textContent = '이름을 입력해 주세요.'; return; }
+      if (!name) { errEl.textContent = '닉네임을 입력해 주세요.'; return; }
       if (srvEdit) {
         busy = true; t.disabled = true;
         try {
-          const res = await api.api.profileUpdate({ name, avatar: emoji });
-          srv.mergeAccounts([res.account], res.bankerId);
+          const res = await srv.updateProfile({ name, avatar: emoji });
+          refreshMyProfileInRoom();
           opts._done = true;
           m.close();
-          toast('✏️ 프로필을 저장했어요 (아이디·코인·내역·은행장 그대로)', 'good', 2800);
+          toast('✏️ 닉네임·이모지를 바꿨어요 (아이디·코인·내역·은행장 그대로)', 'good', 2800);
           renderTopbar(); renderWalletBody();
           if (S.screen === 'lobby') renderLobby();
           opts.onDone && opts.onDone(wallet.getAccount(existing.id) || res.account);
@@ -1512,6 +1532,7 @@ function openAccountForm(existingId = null, opts = {}) {
       }
       const res = wallet.updateAccount(existing.id, { name, handle, emoji, pin });
       if (!res.ok) { errEl.textContent = res.error; return; }
+      refreshMyProfileInRoom();
       opts._done = true;
       m.close();
       toast('✏️ 프로필을 저장했어요 (코인·기록·은행장 그대로)', 'good', 2600);
@@ -1522,17 +1543,19 @@ function openAccountForm(existingId = null, opts = {}) {
     }
     // ---------- 서버 온라인: 가입 / 로그인 / 기존 로컬 계정 이관 ----------
     if (online) {
-      if (!name && !handle) { errEl.textContent = '이름과 아이디를 입력해 주세요.'; return; }
-      if (!/^[가-힣A-Za-z0-9_]{2,12}$/.test(handle)) { errEl.textContent = '아이디는 한글·영문·숫자 2~12자로 만들어 주세요.'; return; }
-      if (!/^\d{4}$/.test(pin)) { errEl.textContent = '서버 계정은 4자리 숫자 PIN이 꼭 필요해요. (예: 1234)'; return; }
+      // 닉네임만 적어도 로그인/가입돼요 (로그인 아이디 칸이 비었으면 닉네임을 아이디로)
+      if (!name && !handle) { errEl.textContent = '닉네임/아이디를 입력해 주세요.'; return; }
+      const ident = handle || name;
+      if (!/^[가-힣A-Za-z0-9_]{2,12}$/.test(ident)) { errEl.textContent = '아이디는 한글·영문·숫자 2~12자로 만들어 주세요.'; return; }
+      if (!/^\d{4}$/.test(pin)) { errEl.textContent = '서버 계정은 4자리 숫자 코드(PIN)가 꼭 필요해요. (예: 1234)'; return; }
       busy = true; t.disabled = true;
       try {
-        const localCur = wallet.findByHandle(handle);
+        const localCur = wallet.findByHandle(handle || ident);
         const localCand = (localCur && !localCur.srv ? localCur : null)
-          || wallet.localBackupList().find((x) => String(x.handle || x.id).toLowerCase() === handle.toLowerCase());
+          || wallet.localBackupList().find((x) => String(x.handle || x.id).toLowerCase() === (handle || ident).toLowerCase());
         let res;
         if (localCand) res = await srv.migrateAccount(localCand, { name, emoji, pin });
-        else res = await srv.registerOrLogin({ handle, name, emoji, pin });
+        else res = await srv.registerOrLogin({ handle: ident, name, emoji, pin });
         const acc = res.account;
         wallet.setActive(acc.id);
         ensureSeatForActive();
@@ -1556,8 +1579,9 @@ function openAccountForm(existingId = null, opts = {}) {
       return;
     }
     // ---------- 오프라인: 기존 로컬 방식 ----------
-    // 이미 있는 아이디 → 새 계정을 만들지 않고 PIN 4자리만 맞추면 그 계정으로 로그인 (#15)
-    if (wallet.findByHandle(handle)) {
+    // 이미 있는 아이디(또는 닉네임) → 새 계정을 만들지 않고 4자리 숫자 코드만 맞추면 그 계정으로 로그인 (#15)
+    const sameName = wallet.accounts().filter((a) => String(a.name || '').toLowerCase() === handle.toLowerCase());
+    if (wallet.findByHandle(handle) || sameName.length === 1) {
       const lg = wallet.loginAccount(handle, pin);
       if (!lg.ok) { errEl.textContent = lg.error; return; }
       wallet.setActive(lg.account.id);
@@ -1571,7 +1595,7 @@ function openAccountForm(existingId = null, opts = {}) {
       opts.onDone && opts.onDone(lg.account);
       return;
     }
-    if (!name) { errEl.textContent = '이름을 입력해 주세요.'; return; }
+    if (!name) { errEl.textContent = '닉네임을 입력해 주세요.'; return; }
     let res;
     res = wallet.createAccount({ handle, name, emoji, pin });
     if (!res.ok) { errEl.textContent = res.error; return; }
@@ -1613,11 +1637,11 @@ function modalAccountPicker() {
 }
 
 function modalPin(locked, onOk) {
-  const body = `<div class="modal-note">🔒 PIN을 입력해야 진행할 수 있어요. (가족이 몰래 코인을 쓰지 못하게 보호해요)</div>
-    ${locked.map((a) => `<label class="fld"><span>${esc(a.name)} 님의 PIN</span><input type="password" inputmode="numeric" maxlength="4" class="pin-input" data-pin="${esc(a.id)}"></label>`).join('')}
+  const body = `<div class="modal-note">🔑 4자리 숫자 코드(PIN)를 입력해야 진행할 수 있어요. (가족이 몰래 코인을 쓰지 못하게 보호해요)</div>
+    ${locked.map((a) => `<label class="fld"><span>${esc(a.name)} 님의 4자리 코드(PIN)</span><input type="password" inputmode="numeric" maxlength="4" class="pin-input" data-pin="${esc(a.id)}"></label>`).join('')}
     <div class="form-err" id="pin-err"></div>
     <div class="btn-row"><button class="btn btn-ghost" data-pin-act="cancel">취소</button><button class="btn btn-primary big" data-pin-act="ok">확인</button></div>`;
-  const m = showModal({ title: 'PIN 확인', emoji: '🔒', body });
+  const m = showModal({ title: '4자리 코드(PIN) 확인', emoji: '🔑', body });
   m.body.onclick = (e) => {
     const t = e.target.closest('[data-pin-act]'); if (!t) return;
     if (t.dataset.pinAct === 'cancel') { m.close(); return; }
@@ -2324,6 +2348,195 @@ function hostOnAction(peerId, action) {
 }
 
 // ============================================================
+// 💬 빠른 이모티콘 · 한 줄 채팅 (fcr-v7)
+//  - 게임 화면(보드 아래)과 온라인 방(로비의 방 패널 안)에 붙는 컴팩트 바 — 보드/손패를 가리지 않는다
+//  - 온라인 방: WS relay(t:'chat') 로 방 전체(관전자 포함)에 즉시 방송 · 로컬: 이 화면에만 표시
+//  - 받으면 위쪽에 말풍선 팝(3초 뒤 사라짐 · pointer-events:none) + 바 안의 작은 티커에 최근 3줄 + 톡 소리
+// ============================================================
+const CHAT_EMOJIS = ['😂', '🔥', '👏', '😱', '😭', '🎉'];
+const CHAT_MAX_LEN = 30;
+const CHAT_SEND_GAP_MS = 220;   // 도배 방지(서버 WS 도배 제한 보호)
+const CHAT_POP_MS = 3000;       // 말풍선이 떠 있는 시간
+const CHAT_TICK_MS = 6000;      // 티커 한 줄이 남아 있는 시간
+const chatState = { seq: 0, lastSentAt: 0, seen: new Set(), ticks: [], bound: false };
+
+// 위쪽 말풍선 레이어는 화면과 무관하게 하나만 (body 끝에 고정, pointer-events:none)
+function ensureChatPopRoot() {
+  if (document.getElementById('chat-pop-root')) return;
+  const pop = document.createElement('div');
+  pop.id = 'chat-pop-root';
+  pop.className = 'chat-pop-root';
+  pop.setAttribute('aria-live', 'polite');
+  document.body.appendChild(pop);
+}
+
+// 화면(게임·온라인 방) 안에 끼워 넣는 채팅 바 마크업
+function chatBarHtml() {
+  return `<section class="chat-dock" id="chat-dock" aria-label="이모티콘 · 한 줄 채팅">
+      <div class="chat-ticker" id="chat-ticker" aria-live="polite"></div>
+      <div class="chat-emojis" role="group" aria-label="빠른 이모티콘">
+        ${CHAT_EMOJIS.map((e) => `<button type="button" class="chat-emoji" data-chat-emoji="${e}" aria-label="${e} 보내기">${e}</button>`).join('')}
+      </div>
+      <form class="chat-input-row" id="chat-form" autocomplete="off">
+        <input id="chat-input" class="chat-input" type="text" maxlength="${CHAT_MAX_LEN}" placeholder="한 줄 응원 한마디 (최대 ${CHAT_MAX_LEN}자)" enterkeyhint="send" aria-label="짧은 채팅 입력" value="${esc(S.chatDraft || '')}">
+        <button type="submit" class="chat-send" id="chat-send" data-chat-send>보내기</button>
+      </form>
+    </section>`;
+}
+
+// 화면을 통째로 다시 그려도 채팅 바가 살아 있도록 문서 단위 이벤트 위임 (한 번만)
+function bindChatUi() {
+  if (chatState.bound) return;
+  chatState.bound = true;
+  document.addEventListener('click', (e) => {
+    const eb = e.target && e.target.closest ? e.target.closest('[data-chat-emoji]') : null;
+    if (!eb) return;
+    e.preventDefault();
+    sendChat({ emoji: eb.dataset.chatEmoji });
+  });
+  document.addEventListener('submit', (e) => {
+    const f = e.target;
+    if (!f || f.id !== 'chat-form') return;
+    e.preventDefault();
+    const inp = f.querySelector('#chat-input');
+    const text = ((inp && inp.value) || '').trim();
+    if (!text) { if (inp) inp.focus(); return; }
+    if (sendChat({ text })) { if (inp) inp.value = ''; S.chatDraft = ''; }
+  });
+  document.addEventListener('input', (e) => {
+    if (e.target && e.target.id === 'chat-input') S.chatDraft = e.target.value || '';
+  });
+  setInterval(pruneChatTicker, 500);
+}
+
+// 화면을 다시 그리기 전에 채팅 입력칸의 포커스·커서 위치를 기억
+function captureChatFocus() {
+  const a = document.activeElement;
+  if (!a || a.id !== 'chat-input') return null;
+  try { return { start: a.selectionStart, end: a.selectionEnd }; } catch (e) { return {}; }
+}
+
+// 화면을 다시 그린 뒤: 말풍선 레이어 준비 + 티커 복원 + 입력칸 포커스/커서 복원
+function restoreChatBar(focus) {
+  ensureChatPopRoot();
+  bindChatUi();
+  renderChatTicker();
+  if (!focus) return;
+  const inp = document.getElementById('chat-input');
+  if (!inp) return;
+  try {
+    inp.focus({ preventScroll: true });
+    if (focus.start != null) inp.setSelectionRange(focus.start, focus.end);
+  } catch (e) { /* ignore */ }
+}
+
+function chatTickHtml(t) {
+  const out = (Date.now() - t.at) >= CHAT_TICK_MS ? ' out' : '';
+  return `<div class="chat-tick${out}" data-chat-tick="${esc(t.id)}" data-at="${t.at}"><span class="ct-av">${esc(t.emoji)}</span><span class="ct-name">${esc(t.name)}</span><span class="ct-text">${esc(t.text)}</span></div>`;
+}
+
+function renderChatTicker() {
+  const tk = document.getElementById('chat-ticker');
+  if (!tk) return;
+  const now = Date.now();
+  chatState.ticks = chatState.ticks.filter((t) => now - t.at < CHAT_TICK_MS + 500);
+  tk.innerHTML = chatState.ticks.map(chatTickHtml).join('');
+}
+
+function pruneChatTicker() {
+  const tk = document.getElementById('chat-ticker');
+  if (!tk) return;
+  const now = Date.now();
+  [...tk.children].forEach((el) => {
+    const age = now - Number(el.dataset.at || 0);
+    if (age >= CHAT_TICK_MS) el.classList.add('out');
+    if (age >= CHAT_TICK_MS + 500) el.remove();
+  });
+}
+
+function chatSpeaker() {
+  const acc = wallet.getActive();
+  if (S.online && (S.mode === 'host' || S.mode === 'guest')) {
+    const meP = S.online.players.find((p) => p.id === S.online.meId);
+    return {
+      id: S.online.meId,
+      name: (meP && meP.name) || (acc ? acc.name : '가족'),
+      emoji: (meP && meP.emoji) || (acc ? acc.emoji : '🙂'),
+    };
+  }
+  return { id: 'local', name: acc ? acc.name : '나', emoji: acc ? acc.emoji : '🙂' };
+}
+
+function cleanChatText(raw) {
+  return String(raw || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, CHAT_MAX_LEN);
+}
+function cleanChatEmoji(raw) {
+  return Array.from(String(raw || '').replace(/\s+/g, '')).slice(0, 4).join('');
+}
+
+function sendChat({ emoji, text } = {}) {
+  const sp = chatSpeaker();
+  let kind, body;
+  if (emoji) { kind = 'emoji'; body = cleanChatEmoji(emoji); }
+  else { kind = 'text'; body = cleanChatText(text); }
+  if (!body) return false;
+  const now = Date.now();
+  if (now - chatState.lastSentAt < CHAT_SEND_GAP_MS) return false;
+  chatState.lastSentAt = now;
+  chatState.seq += 1;
+  const msg = { t: 'chat', id: `${now.toString(36)}-${chatState.seq}`, from: sp.id, name: sp.name, emoji: sp.emoji, kind, text: body, ts: now };
+  // 온라인 방: 받는 사람 지정 없는 relay → 서버가 방 전체(관전자 포함)에 방송(보낸 내 소켓은 제외)
+  if (S.online && S.online.conn && typeof S.online.conn.chat === 'function' && S.online.conn.isOpen()) {
+    try { S.online.conn.chat(msg); } catch (e) { /* ignore */ }
+  }
+  showChat(msg);
+  return true;
+}
+
+// 서버 relay 로 들어온 남의 채팅 (내가 보낸 건 서버가 돌려주지 않지만 한 번 더 거른다)
+function receiveChat(msg) {
+  if (!msg || msg.t !== 'chat') return;
+  if (S.online && msg.from === S.online.meId) return;
+  showChat(msg);
+}
+
+function showChat(msg) {
+  if (!msg || typeof msg !== 'object') return;
+  const id = String(msg.id || '');
+  if (id) {
+    if (chatState.seen.has(id)) return;
+    chatState.seen.add(id);
+    if (chatState.seen.size > 80) chatState.seen = new Set([...chatState.seen].slice(-40));
+  }
+  ensureChatPopRoot();
+  const name = String(msg.name || '가족').slice(0, 16);
+  const avatar = cleanChatEmoji(msg.emoji) || '🙂';
+  const kind = msg.kind === 'emoji' ? 'emoji' : 'text';
+  const text = kind === 'emoji' ? cleanChatEmoji(msg.text) : cleanChatText(msg.text);
+  if (!text) return;
+  // 1) 위쪽에 떠 있는 말풍선 (pointer-events:none — 터치를 절대 막지 않음)
+  const popRoot = document.getElementById('chat-pop-root');
+  if (popRoot) {
+    const prev = popRoot.querySelectorAll('.chat-pop');
+    if (prev.length >= 3) prev[0].remove();
+    const el = document.createElement('div');
+    el.className = `chat-pop ${kind}`;
+    el.dataset.chatPop = '1';
+    el.dataset.from = String(msg.from || '');
+    el.innerHTML = `<span class="cp-av">${esc(avatar)}</span><span class="cp-name">${esc(name)}</span><span class="cp-body">${esc(text)}</span>`;
+    popRoot.appendChild(el);
+    setTimeout(() => el.classList.add('out'), CHAT_POP_MS - 300);
+    setTimeout(() => el.remove(), CHAT_POP_MS + 150);
+  }
+  // 2) 바 안의 작은 티커 (최근 3줄 — 상태에 쌓아 두어 화면을 다시 그려도 유지)
+  chatState.ticks.push({ id: id || `${Date.now().toString(36)}-t`, name, emoji: avatar, text, at: Date.now() });
+  while (chatState.ticks.length > 3) chatState.ticks.shift();
+  renderChatTicker();
+  // 3) 아주 가벼운 '톡' 소리
+  audio.play('chatpop', 0);
+}
+
+// ============================================================
 // 게임 화면
 // ============================================================
 function curtainHtml(s) {
@@ -2589,6 +2802,7 @@ function scrollGameLogs(scope) {
 
 function renderGameScreen() {
   if (S.screen !== 'game' || !S.session) return;
+  const chatFocus = captureChatFocus();
   const s = S.session;
   const scr = $('#screen');
   const view = s.view;
@@ -2606,6 +2820,7 @@ function renderGameScreen() {
       </div>
       <div id="game-root"></div>
       <div id="game-foot"></div>
+      ${chatBarHtml()}
       ${S.curtain ? curtainHtml(s) : ''}
     </div>`;
   const root = scr.querySelector('#game-root');
@@ -2669,6 +2884,7 @@ function renderGameScreen() {
     else if (g === 'rematch') rematch();
     else if (g === 'result') { s.resultModalShown = false; showResultModal(s); }
   };
+  restoreChatBar(chatFocus);
 }
 
 function modalRules(game) {
@@ -2828,7 +3044,7 @@ function openServerModal() {
     ${online
       ? (loggedIn && mine
         ? `<div class="srv-acc"><span class="acc-av">${esc(mine.emoji)}</span><span class="acc-txt"><b>${esc(mine.name)}${wallet.isBanker(mine.id) ? ' <span class="banker-badge" title="은행장">🏦</span>' : ''}</b> <i>@${esc(mine.handle)} · 🪙 ${fmt(mine.balance)}코인 · 이 기기에 로그인됨</i></span></div>`
-        : '<div class="modal-note">🟢 서버에 연결됐지만 아직 로그인하지 않았어요. 아이디 + 4자리 PIN으로 계정을 만들거나 로그인하면 폰·태블릿이 같은 계정·코인·내역을 써요.</div>')
+        : '<div class="modal-note">🟢 서버에 연결됐지만 아직 로그인하지 않았어요. 닉네임/아이디 + 4자리 숫자 코드(PIN)로 계정을 만들거나 로그인하면 폰·태블릿이 같은 계정·코인·내역을 써요.</div>')
       : '<div class="modal-note">⚪ 지금은 서버에 연결되지 않아 이 기기에만 저장돼요. 한 기기에서 돌려가며 노는 건 그대로 잘 돼요. 인터넷 연결을 확인하고 다시 연결해 보세요.</div>'}
     <div class="btn-row" style="margin-top:10px">
       ${online ? '<button type="button" class="btn btn-sage" data-sv="sync">🔄 지금 동기화</button>' : '<button type="button" class="btn btn-sage" data-sv="retry">🔄 다시 연결</button>'}
@@ -2868,7 +3084,7 @@ function openServerModal() {
 function openServerRequiredModal(mode, code) {
   const online = srv.isOnline();
   const body = `<div class="modal-note">${online
-    ? '🌐 온라인 방은 놀이방 서버에 로그인한 계정으로 만들어요.<br>아이디 + 4자리 PIN으로 로그인하면 폰·태블릿이 같은 계정으로 방에 들어와요.'
+    ? '🌐 온라인 방은 놀이방 서버에 로그인한 계정으로 만들어요.<br>닉네임/아이디 + 4자리 숫자 코드(PIN)로 로그인하면 폰·태블릿이 같은 계정으로 방에 들어와요.'
     : '⚪ 지금은 서버에 연결되지 않았어요.<br>온라인 방은 놀이방 서버(card.soocare.kr)에 연결돼야 만들 수 있어요. 지금은 한 기기에서 돌려가며 즐겨 주세요!'}</div>
     <div class="btn-row">
       <button type="button" class="btn btn-ghost" data-sr="close">닫기</button>
@@ -2911,7 +3127,7 @@ function migrateCandidates() {
 function openMigrateModal() {
   const cands = migrateCandidates();
   const body = cands.length ? `
-    <div class="modal-note">📦 이 기기에만 있던 계정을 놀이방 서버에 등록하면 폰·태블릿에서 같은 아이디·4자리 PIN으로 이어서 써요. 코인은 사라지지 않아요.</div>
+    <div class="modal-note">📦 이 기기에만 있던 계정을 놀이방 서버에 등록하면 폰·태블릿에서 같은 아이디·4자리 숫자 코드(PIN)로 이어서 써요. 코인은 사라지지 않아요.</div>
     <div class="acc-list">
       ${cands.map((c) => `<div class="acc-row"><span class="acc-av">${esc(c.emoji || '🙂')}</span><span class="acc-txt"><b>${esc(c.name)}</b> <i>@${esc(c.handle)} · 🪙 ${fmt(c.balance)}</i></span><button type="button" class="btn btn-primary sm" data-mg="${esc(c.id)}">서버에 등록/로그인</button></div>`).join('')}
     </div>` : '<div class="empty-note">이 기기에만 있는 기존 계정이 없어요.<br>“🔐 계정 만들기 / 로그인”으로 새 아이디를 만들면 서버에 등록돼요.</div>';
@@ -2930,11 +3146,11 @@ function openMigrateAccountForm(cand) {
   let busy = false;
   const prePin = /^\d{4}$/.test(String(cand.pin || '')) ? cand.pin : '';
   const body = `
-    <div class="modal-note">📦 <b>@${esc(cand.handle || cand.id)}</b> 기존 계정을 서버에 등록해요.<br>서버에 이미 같은 아이디가 있으면 PIN 4자리로 로그인돼요.</div>
-    <label class="fld"><span>이름</span><input id="mg-name" type="text" maxlength="12" value="${esc(cand.name || cand.handle || cand.id)}"></label>
-    <label class="fld"><span>아이디 (서버 계정 키 — 바꿀 수 없어요)</span><input id="mg-handle" type="text" value="${esc(cand.handle || cand.id)}" readonly></label>
-    <div class="fld"><span>프로필 이모지</span><div class="emoji-grid" id="mg-emojis">${wallet.AVATARS.map((e) => `<button type="button" class="emoji-btn ${e === emoji ? 'sel' : ''}" data-emoji="${e}">${e}</button>`).join('')}</div></div>
-    <label class="fld"><span>PIN 4자리 (서버 로그인에 사용)</span><input id="mg-pin" type="password" inputmode="numeric" maxlength="4" placeholder="예: 1234" value="${esc(prePin)}"></label>
+    <div class="modal-note">📦 <b>@${esc(cand.handle || cand.id)}</b> 기존 계정을 서버에 등록해요.<br>서버에 이미 같은 아이디가 있으면 4자리 숫자 코드(PIN)로 로그인돼요.</div>
+    <label class="fld"><span>닉네임/아이디 (자유 변경 · 화면에 보여요)</span><input id="mg-name" type="text" maxlength="16" value="${esc(cand.name || cand.handle || cand.id)}"></label>
+    <label class="fld"><span>로그인 아이디 (기존 계정 아이디 그대로)</span><input id="mg-handle" type="text" value="${esc(cand.handle || cand.id)}" readonly></label>
+    <div class="fld"><span>프로필 이모지 (자유 변경)</span><div class="emoji-grid" id="mg-emojis">${wallet.AVATARS.map((e) => `<button type="button" class="emoji-btn ${e === emoji ? 'sel' : ''}" data-emoji="${e}">${e}</button>`).join('')}</div></div>
+    <label class="fld"><span>🔑 내 접속 코드(4자리 숫자 PIN)</span><input id="mg-pin" type="password" inputmode="numeric" maxlength="4" placeholder="예: 1234" value="${esc(prePin)}"></label>
     <div class="modal-note">🪙 기존 잔액 <b>${fmt(cand.balance)}코인</b>은 서버에 처음 등록하는 계정(은행장)이면 그대로 옮겨져요. 이미 다른 가족이 은행장이면 서버 잔액 기준으로 시작해요.</div>
     <div class="form-err" id="mg-err"></div>
     <div class="btn-row"><button type="button" class="btn btn-ghost" data-mgact="cancel">취소</button><button type="button" class="btn btn-primary big" data-mgact="go">서버에 등록/로그인</button></div>`;
@@ -2951,8 +3167,8 @@ function openMigrateAccountForm(cand) {
     const name = m.body.querySelector('#mg-name').value.trim();
     const pin = m.body.querySelector('#mg-pin').value.trim();
     const errEl = m.body.querySelector('#mg-err');
-    if (!name) { errEl.textContent = '이름을 입력해 주세요.'; return; }
-    if (!/^\d{4}$/.test(pin)) { errEl.textContent = '서버 계정은 4자리 숫자 PIN이 꼭 필요해요. (예: 1234)'; return; }
+    if (!name) { errEl.textContent = '닉네임을 입력해 주세요.'; return; }
+    if (!/^\d{4}$/.test(pin)) { errEl.textContent = '서버 계정은 4자리 숫자 코드(PIN)가 꼭 필요해요. (예: 1234)'; return; }
     busy = true; t.disabled = true;
     try {
       const res = await srv.migrateAccount(cand, { name, emoji, pin });
@@ -2984,6 +3200,7 @@ function boot() {
     const b = e.target && e.target.closest ? e.target.closest('button, [role="button"], .cardbtn, .chip-btn, .acc-pick') : null;
     if (!b || b.disabled) return;
     if (b.closest('#game-root')) return;
+    if (b.closest('#chat-dock')) return;   // 채팅 이모지·보내기는 자체 톡 소리(chatpop)가 난다
     audio.play('tap', 0);
   }, true);
   wallet.onChange(() => { renderTopbar(); if (S.screen === 'lobby') renderLobby(); });
@@ -3039,6 +3256,7 @@ window.__fcr = {
   localSync, hostSync, renderGameScreen,
   createOnlineRoom, joinOnlineRoom, leaveOnlineRoom, restoreSavedRoom, saveHostRoomSnap,
   openServerModal, openMigrateModal, openAccountForm, syncOnlinePlayerCoins, playerAccountId,
+  sendChat, receiveChat, showChat, chatBarHtml, restoreChatBar, CHAT_EMOJIS, CHAT_MAX_LEN,
 };
 
 // UI 토스트가 HTML을 해석하지 않도록 안전 처리
