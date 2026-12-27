@@ -80,8 +80,10 @@ tests/
 python3 tests/run_logic.py
 # QR 행렬 검증 (파이썬 qrcode 라이브러리와 비교)
 python3 tests/qrtest.py
-# E2E (Playwright Chromium 필요)
+# E2E (Playwright Chromium 필요) — 온보딩·계정2개·송금·9게임 완주·지갑 확인 (40개 체크)
 python3 tests/e2e.py
+# 온라인 방 E2E (컨텍스트 2개 = 폰 2대, PeerJS 공개 브로커 필요)
+python3 tests/e2e_online.py
 ```
 
 ## ⚠️ 알아 두면 좋은 점 (정직한 한계)

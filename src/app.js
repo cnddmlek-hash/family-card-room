@@ -1194,7 +1194,7 @@ function curtainHtml(s) {
   const m = members.find((x) => x.id === s.unveiledId) || members.find((x) => x.id === s.viewerId);
   const name = m ? m.name : '';
   const emoji = m ? m.emoji : '🙂';
-  return `<div class="curtain">
+  return `<div class="curtain" data-g="curtain" role="button" aria-label="준비됐어요, 시작">
     <div class="curtain-emoji">🙈</div>
     <div class="curtain-title">${esc(emoji)} ${esc(name)}님 차례예요!</div>
     <div class="curtain-sub">기기를 ${esc(name)}님께 넘겨주고<br>화면을 터치하세요</div>
@@ -1329,7 +1329,7 @@ function ensureSeatForActive() {
 
 function maybeOnboard() {
   if (wallet.accounts().length > 0) return;
-  openAccountForm(null, { first: true, onDone: () => { ensureSeatForActive(); renderTopbar(); renderLobby(); } });
+  openAccountForm(null, { first: true, onDone: () => { ensureSeatForActive(); renderTopbar(); renderLobby(); if (S.pendingJoinCode) { const c = S.pendingJoinCode; S.pendingJoinCode = null; setTimeout(() => openJoinConfirm(c), 300); } } });
 }
 
 function openJoinConfirm(code) {
@@ -1356,7 +1356,8 @@ function boot() {
   const code = (params.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (code.length === 6) {
     S.tab = 'online'; renderLobby();
-    setTimeout(() => openJoinConfirm(code), 350);
+    if (wallet.accounts().length === 0) S.pendingJoinCode = code; // 아이디부터 만든 뒤 초대 확인
+    else setTimeout(() => openJoinConfirm(code), 350);
   }
   // PWA 서비스워커
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
