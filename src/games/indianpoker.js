@@ -1,6 +1,6 @@
 // 인디언 포커 — 2~4인, 화투 20장(1~10월×2장) 한 장씩 이마에! 남의 패는 보이고 내 패는 안 보여요.
 import { shuffle, bindActs, esc, logHtml } from '../core.js';
-import { seotdaDeck20, getHwatu, hwatuSVG } from '../hwatu.js';
+import { seotdaDeck20, getHwatu, hwatuSVG, hwatuBackSVG } from '../hwatu.js';
 import { startRound, actBet, toCall, potOf, activeIds, canAct, nextActorFrom, buildPots } from '../betting.js';
 
 export function judgeIndian(hands) {
@@ -206,7 +206,7 @@ export default {
     const nameOf = (id) => view.players.find((p) => p.id === id)?.name || '';
     const myTurn = view.actorId === me && view.phase === 'bet';
     const hcard = (id, cls = '') => `<span class="hcard ${cls}">${hwatuSVG(getHwatu(id))}</span>`;
-    const backSmall = `<span class="hcard hcard-mini back"><svg viewBox="0 0 120 200"><rect x="1.5" y="1.5" width="117" height="197" rx="14" fill="#FF9E8E" stroke="#F0796B" stroke-width="3"/><text x="60" y="115" text-anchor="middle" font-size="40">🃏</text></svg></span>`;
+    const backSmall = `<span class="hcard hcard-mini back">${hwatuBackSVG()}</span>`;
 
     const seat = (p) => {
       const on = p.id === view.actorId;

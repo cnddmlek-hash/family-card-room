@@ -225,6 +225,14 @@ with sync_playwright() as p:
     # ---------- 4. 고스톱(맞고) 플레이 ----------
     open_start(pg, 'gostop', pin='1234')
     pg.wait_for_timeout(300)
+    # 아주 희귀하게 시작 손패에 같은 월 4장(대통령)으로 즉시 끝나는 판이면 다시 시작
+    retries = 0
+    while pg.locator('.result-modal').count() and retries < 5:
+        pg.locator('.result-modal [data-res="lobby"]').click()
+        pg.wait_for_timeout(350)
+        open_start(pg, 'gostop', pin='1234')
+        pg.wait_for_timeout(300)
+        retries += 1
     check("고스톱 시작: 가림막 표시", pg.locator('.curtain').count() == 1)
     pg.screenshot(path=os.path.join(OUT, 'gostop-curtain.png'))
     res, steps = play_until_done(pg, '고스톱', shot='gostop-board.png', shot_after_steps=3)

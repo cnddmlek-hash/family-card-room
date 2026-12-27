@@ -1,5 +1,12 @@
-// hwatu.js — 화투 48장 데이터 + 인라인 SVG 렌더러 (외부 이미지 없음)
+// hwatu.js — 화투 48장 데이터 + 전통 화투패 이미지(SVG) 렌더러 + 보너스 쌍피 3장
+// 전통 그림: Wikimedia Commons Category:SVG_Hwatu (Louie Mantia / Marcus Richert, CC BY-SA 4.0)
+// 경유: ctbot000/go-stop-game assets/cards — 자세한 출처는 ATTRIBUTION.md
+// 카드 앞면은 assets/hwatu/*.svg 파일을 <img>로 그리고, 월 숫자 배지·족보 표시는 HTML로 얹는다.
 import { esc } from './core.js';
+
+export const HWATU_BASE = './assets/hwatu';
+export const HWATU_RATIO = '103.2 / 168.2';
+export const MAX_BONUS_CARDS = 3;
 
 export const MONTH_META = {
   1: { name: '송학', plant: '🌲', color: '#E5615B', soft: '#FFE4DF' },
@@ -16,30 +23,31 @@ export const MONTH_META = {
   12: { name: '비', plant: '☔', color: '#4F9A8F', soft: '#DFF4F0' },
 };
 
-// 월별 4장: [종류, 띠색, 그림, 표기]
+// 월별 4장: [종류, 띠색, 표기, 전통 그림 파일]
+// 파일 이름은 ctbot000/go-stop-game 의 원본 이름을 그대로 쓴다 (그림은 수정하지 않음).
 const SPEC = {
-  1: [['gwang', null, '🦢', '광'], ['tti', 'hong', null, '홍단'], ['pi', null, '🌲', '피'], ['pi', null, '🌲', '피']],
-  2: [['yeol', null, '🐤', '열끗'], ['tti', 'hong', null, '홍단'], ['pi', null, '🌸', '피'], ['pi', null, '🌸', '피']],
-  3: [['gwang', null, '🌸', '광'], ['tti', 'hong', null, '홍단'], ['pi', null, '🌸', '피'], ['pi', null, '🌸', '피']],
-  4: [['yeol', null, '🐦', '열끗'], ['tti', 'cho', null, '초단'], ['pi', null, '🌿', '피'], ['pi', null, '🌿', '피']],
-  5: [['yeol', null, '🌉', '열끗'], ['tti', 'cho', null, '초단'], ['pi', null, '🪻', '피'], ['pi', null, '🪻', '피']],
-  6: [['yeol', null, '🦋', '열끗'], ['tti', 'cheong', null, '청단'], ['pi', null, '🌺', '피'], ['pi', null, '🌺', '피']],
-  7: [['yeol', null, '🐗', '열끗'], ['tti', 'cho', null, '초단'], ['pi', null, '🍂', '피'], ['pi', null, '🍂', '피']],
-  8: [['gwang', null, '🌕', '광'], ['yeol', null, '🪿', '열끗'], ['pi', null, '🌾', '피'], ['pi', null, '🌾', '피']],
-  9: [['yeol', null, '🍶', '열끗'], ['tti', 'cheong', null, '청단'], ['pi', null, '🌼', '피'], ['pi', null, '🌼', '피']],
-  10: [['yeol', null, '🦌', '열끗'], ['tti', 'cheong', null, '청단'], ['pi', null, '🍁', '피'], ['pi', null, '🍁', '피']],
-  11: [['gwang', null, '🦚', '광'], ['ssangpi', null, '🪷', '쌍피'], ['pi', null, '🪷', '피'], ['pi', null, '🪷', '피']],
-  12: [['gwang', null, '☔', '광'], ['yeol', null, '🐦', '열끗'], ['tti', 'bi', null, '비띠'], ['ssangpi', null, '⚡', '쌍피']],
+  1: [['gwang', null, '광', 'm01-gwang.svg'], ['tti', 'hong', '홍단', 'm01-tti.svg'], ['pi', null, '피', 'm01-pi1.svg'], ['pi', null, '피', 'm01-pi2.svg']],
+  2: [['yeol', null, '열끗', 'm02-yeol.svg'], ['tti', 'hong', '홍단', 'm02-tti.svg'], ['pi', null, '피', 'm02-pi1.svg'], ['pi', null, '피', 'm02-pi2.svg']],
+  3: [['gwang', null, '광', 'm03-gwang.svg'], ['tti', 'hong', '홍단', 'm03-tti.svg'], ['pi', null, '피', 'm03-pi1.svg'], ['pi', null, '피', 'm03-pi2.svg']],
+  4: [['yeol', null, '열끗', 'm04-yeol.svg'], ['tti', 'cho', '초단', 'm04-tti.svg'], ['pi', null, '피', 'm04-pi1.svg'], ['pi', null, '피', 'm04-pi2.svg']],
+  5: [['yeol', null, '열끗', 'm05-yeol.svg'], ['tti', 'cho', '초단', 'm05-tti.svg'], ['pi', null, '피', 'm05-pi1.svg'], ['pi', null, '피', 'm05-pi2.svg']],
+  6: [['yeol', null, '열끗', 'm06-yeol.svg'], ['tti', 'cheong', '청단', 'm06-tti.svg'], ['pi', null, '피', 'm06-pi1.svg'], ['pi', null, '피', 'm06-pi2.svg']],
+  7: [['yeol', null, '열끗', 'm07-yeol.svg'], ['tti', 'cho', '초단', 'm07-tti.svg'], ['pi', null, '피', 'm07-pi1.svg'], ['pi', null, '피', 'm07-pi2.svg']],
+  8: [['gwang', null, '광', 'm08-gwang.svg'], ['yeol', null, '열끗', 'm08-yeol.svg'], ['pi', null, '피', 'm08-pi1.svg'], ['pi', null, '피', 'm08-pi2.svg']],
+  9: [['yeol', null, '열끗', 'm09-yeol.svg'], ['tti', 'cheong', '청단', 'm09-tti.svg'], ['pi', null, '피', 'm09-pi1.svg'], ['pi', null, '피', 'm09-pi2.svg']],
+  10: [['yeol', null, '열끗', 'm10-yeol.svg'], ['tti', 'cheong', '청단', 'm10-tti.svg'], ['pi', null, '피', 'm10-pi1.svg'], ['pi', null, '피', 'm10-pi2.svg']],
+  11: [['gwang', null, '광', 'm11-gwang.svg'], ['ssangpi', null, '쌍피', 'm11-ssang.svg'], ['pi', null, '피', 'm11-pi1.svg'], ['pi', null, '피', 'm11-pi2.svg']],
+  12: [['gwang', null, '광', 'm12-gwang.svg'], ['yeol', null, '열끗', 'm12-yeol.svg'], ['tti', 'bi', '비띠', 'm12-tti.svg'], ['ssangpi', null, '쌍피', 'm12-ssang.svg']],
 };
 
 export const HWATU = [];
 export const HWATU_BY_ID = {};
 for (let m = 1; m <= 12; m++) {
   SPEC[m].forEach((sp, i) => {
-    const [kind, sub, emoji, label] = sp;
+    const [kind, sub, label, img] = sp;
     const card = {
-      id: `${m}-${i}`, m, idx: i, kind, sub: sub || null, emoji: emoji || MONTH_META[m].plant,
-      label, mname: MONTH_META[m].name,
+      id: `${m}-${i}`, m, idx: i, kind, sub: sub || null,
+      label, mname: MONTH_META[m].name, img,
       name: `${m}월 ${MONTH_META[m].name} ${label}`,
     };
     HWATU.push(card);
@@ -47,10 +55,35 @@ for (let m = 1; m <= 12; m++) {
   });
 }
 
+// 보너스 쌍피 3장 (고스톱 전용 — 섯다 20장에는 절대 넣지 않는다). 각 2피.
+export const BONUS_CARDS = [
+  { id: 'b-0', m: 0, idx: 0, kind: 'bonus', bonus: true, sub: null, label: '보너스', mname: '보너스', name: '보너스 쌍피', img: 'b-0.svg', piValue: 2 },
+  { id: 'b-1', m: 0, idx: 1, kind: 'bonus', bonus: true, sub: null, label: '보너스', mname: '보너스', name: '보너스 쌍피', img: 'b-1.svg', piValue: 2 },
+  { id: 'b-2', m: 0, idx: 2, kind: 'bonus', bonus: true, sub: null, label: '보너스', mname: '보너스', name: '보너스 쌍피', img: 'b-2.svg', piValue: 2 },
+];
+export const BONUS_IDS = BONUS_CARDS.map((c) => c.id);
+for (const b of BONUS_CARDS) HWATU_BY_ID[b.id] = b;
+
 export const getHwatu = (id) => HWATU_BY_ID[id];
 export const hwatuById = getHwatu;
+export function isBonusCard(card) {
+  const c = typeof card === 'string' ? getHwatu(card) : card;
+  return !!c && (c.kind === 'bonus' || c.bonus === true);
+}
 
 export function fullDeck48() { return HWATU.map((c) => c.id); }
+// 고스톱 덱: 전통 48장 + 보너스 쌍피(기본 3장, 0~3장 설정 가능) = 최대 51장
+export function goStopDeck(bonusCount = MAX_BONUS_CARDS) {
+  let n = MAX_BONUS_CARDS;
+  if (bonusCount !== undefined && bonusCount !== null && bonusCount !== '') {
+    const raw = Number(bonusCount);
+    n = Number.isFinite(raw) ? Math.max(0, Math.min(MAX_BONUS_CARDS, Math.floor(raw))) : MAX_BONUS_CARDS;
+  }
+  return [...fullDeck48(), ...BONUS_IDS.slice(0, n)];
+}
+export function fullDeck51() { return goStopDeck(MAX_BONUS_CARDS); }
+
+// 섯다 20장: 1~10월에서만 (보너스 카드 절대 없음)
 export function seotdaDeck20() {
   const ids = [];
   for (let m = 1; m <= 10; m++) {
@@ -64,81 +97,60 @@ export function seotdaDeck20() {
   return ids;
 }
 
-const RIBBON = { hong: '#E5484D', cho: '#F08A3C', cheong: '#3B82C4', bi: '#6A9A84' };
-const RIBBON_HANJA = { hong: '洪', cheong: '淸', cho: '短' };
-
-export function hwatuSVG(card, opts = {}) {
-  const meta = MONTH_META[card.m];
-  const c = meta.color;
-  const soft = meta.soft;
-  const extraCls = opts.cls ? ` ${opts.cls}` : '';
-  let center = '';
-  let kindBadge = card.label;
-  let badgeColor = c;
-
-  if (card.kind === 'tti') {
-    const rb = RIBBON[card.sub] || c;
-    badgeColor = rb;
-    kindBadge = card.label;
-    center = `
-      <rect x="36" y="54" width="48" height="96" rx="8" fill="${rb}"/>
-      <rect x="36" y="54" width="48" height="14" rx="8" fill="#ffffff" opacity=".32"/>
-      <path d="M36 146 L60 153 L84 146 L84 158 L60 165 L36 158 Z" fill="${rb}" opacity=".8"/>
-      ${card.sub === 'bi'
-        ? `<text x="60" y="98" text-anchor="middle" font-size="24">🌿</text>`
-        : `<text x="60" y="112" text-anchor="middle" font-size="26" font-weight="900" fill="#fff">${RIBBON_HANJA[card.sub] || '短'}</text>`}
-    `;
-  } else if (card.kind === 'ssangpi') {
-    badgeColor = '#4E9F6B';
-    center = `
-      <text x="60" y="100" text-anchor="middle" font-size="44">${card.emoji}</text>
-      <rect x="18" y="112" width="84" height="34" rx="17" fill="${c}"/>
-      <text x="60" y="136" text-anchor="middle" font-size="19" font-weight="900" fill="#fff">×2 쌍피</text>`;
-  } else if (card.kind === 'pi') {
-    badgeColor = '#7FAE8D';
-    center = `
-      <text x="60" y="116" text-anchor="middle" font-size="48" opacity=".92">${card.emoji}</text>`;
-  } else if (card.kind === 'gwang') {
-    badgeColor = '#D99A00';
-    center = `
-      <circle cx="60" cy="100" r="38" fill="#FFE28A" opacity=".9"/>
-      <circle cx="60" cy="100" r="38" fill="none" stroke="#F2B705" stroke-width="3" stroke-dasharray="5 6"/>
-      <text x="60" y="120" text-anchor="middle" font-size="54">${card.emoji}</text>`;
-  } else { // 열끗
-    badgeColor = '#7C6BD6';
-    center = `
-      <circle cx="60" cy="100" r="36" fill="#ffffff" opacity=".75"/>
-      <circle cx="60" cy="100" r="36" fill="none" stroke="${c}" stroke-width="2.5" stroke-dasharray="4 5"/>
-      <text x="60" y="119" text-anchor="middle" font-size="50">${card.emoji}</text>`;
-  }
-
-  const godeuri = card.kind === 'yeol' && [2, 4, 8].includes(card.m);
-  const gukjin = card.kind === 'yeol' && card.m === 9;
-  const star = godeuri ? `<text x="96" y="66" text-anchor="middle" font-size="17">⭐</text>` : '';
-
-  return `<svg class="hsvg${extraCls}" viewBox="0 0 120 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${esc(card.name)}">
-    <rect x="1.5" y="1.5" width="117" height="197" rx="14" fill="#FFFDF6" stroke="${c}" stroke-width="3"/>
-    <rect x="7" y="7" width="106" height="186" rx="10" fill="${soft}" opacity=".75"/>
-    <circle cx="26" cy="28" r="17" fill="${c}"/>
-    <text x="26" y="35.5" text-anchor="middle" font-size="21" font-weight="900" fill="#fff" font-family="system-ui, sans-serif">${card.m}</text>
-    <rect x="66" y="11" width="46" height="30" rx="10" fill="${badgeColor}"/>
-    <text x="89" y="32" text-anchor="middle" font-size="15" font-weight="800" fill="#fff" font-family="system-ui, sans-serif">${esc(kindBadge)}</text>
-    ${star}
-    ${center}
-    <rect x="10" y="160" width="100" height="25" rx="12.5" fill="#fff" opacity=".85" stroke="${c}" stroke-width="1.5"/>
-    <text x="60" y="177.5" text-anchor="middle" font-size="13" font-weight="800" fill="#5B4A3C" font-family="system-ui, sans-serif">${esc(meta.name)} ${esc(card.kind === 'yeol' ? '열끗' : card.kind === 'gwang' ? '광' : card.label)}</text>
-  </svg>`;
+export function hwatuImgSrc(card) {
+  const c = typeof card === 'string' ? getHwatu(card) : card;
+  return c ? `${HWATU_BASE}/${c.img}` : '';
 }
 
+// 카드 앞면 마크업: 전통 그림 <img> + 월 숫자 배지(1~12) + 작은 족보 표시(열/고/홍·청·초·비/쌍)
+export function hwatuSVG(card, opts = {}) {
+  const c = typeof card === 'string' ? getHwatu(card) : card;
+  if (!c) return '';
+  const extraCls = opts.cls ? ` ${opts.cls}` : '';
+  const bonus = isBonusCard(c);
+  const monthPill = bonus
+    ? '<span class="hw-month hw-star" aria-hidden="true">★</span>'
+    : `<span class="hw-month" aria-hidden="true">${c.m}</span>`;
+  let mark = '';
+  if (!bonus) {
+    if (c.kind === 'ssangpi') mark = '<span class="hw-mark mk-ssang" aria-hidden="true">쌍</span>';
+    else if (c.kind === 'yeol') mark = [2, 4, 8].includes(c.m)
+      ? '<span class="hw-mark mk-godori" aria-hidden="true">열</span>'
+      : '<span class="hw-mark mk-yeol" aria-hidden="true">열</span>';
+    else if (c.kind === 'tti') {
+      const t = c.sub === 'hong' ? '홍' : c.sub === 'cheong' ? '청' : c.sub === 'cho' ? '초' : '비';
+      mark = `<span class="hw-mark mk-tti tti-${esc(c.sub || 'bi')}" aria-hidden="true">${t}</span>`;
+    }
+    // 광(光)은 그림에 이미 크게 표시돼 있어 따로 얹지 않는다. 피도 표시 없음.
+  }
+  return `<span class="hw-face${extraCls}" role="img" aria-label="${esc(c.name)}">` +
+    `<img class="hsvg hw-img" src="${HWATU_BASE}/${esc(c.img)}" alt="" draggable="false" decoding="async">` +
+    `${monthPill}${mark}</span>`;
+}
+
+// 카드 뒷면: 전통 붉은 바탕 + 금색 테두리 + 花 문양
+let backSeq = 0;
 export function hwatuBackSVG(opts = {}) {
   const extraCls = opts.cls ? ` ${opts.cls}` : '';
-  return `<svg class="hsvg${extraCls}" viewBox="0 0 120 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="카드 뒷면">
-    <rect x="1.5" y="1.5" width="117" height="197" rx="14" fill="#FF9E8E" stroke="#F0796B" stroke-width="3"/>
-    <rect x="9" y="9" width="102" height="182" rx="9" fill="none" stroke="#fff" stroke-width="2.5" stroke-dasharray="6 6" opacity=".75"/>
-    <circle cx="34" cy="42" r="10" fill="#fff" opacity=".35"/>
-    <circle cx="86" cy="158" r="10" fill="#fff" opacity=".35"/>
-    <circle cx="60" cy="100" r="30" fill="#fff" opacity=".28"/>
-    <text x="60" y="113" text-anchor="middle" font-size="34">🃏</text>
+  const id = `hwb${++backSeq}`;
+  let mesh = '';
+  for (let i = -12; i < 12; i++) {
+    const x = i * 12;
+    mesh += `<path d="M${x} -4 L${x + 172} 172" stroke="#9B1B15" stroke-width="2.2" opacity=".6"/>`;
+    mesh += `<path d="M${x} 172 L${x + 172} -4" stroke="#9B1B15" stroke-width="2.2" opacity=".6"/>`;
+  }
+  return `<svg class="hsvg${extraCls}" viewBox="0 0 103.2 168.2" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="카드 뒷면" preserveAspectRatio="xMidYMid meet">
+    <defs><clipPath id="${id}"><rect x="0" y="0" width="103.2" height="168.2" rx="5"/></clipPath></defs>
+    <g clip-path="url(#${id})">
+      <rect width="103.2" height="168.2" fill="#C42B23"/>
+      ${mesh}
+      <rect x="6.5" y="6.5" width="90.2" height="155.2" rx="5" fill="none" stroke="#F4D28A" stroke-width="1.8"/>
+      <rect x="10" y="10" width="83.2" height="148.2" rx="3.5" fill="none" stroke="#F4D28A" stroke-width="0.7" opacity=".7"/>
+      <circle cx="51.6" cy="84.1" r="21" fill="#8E1712" stroke="#F4D28A" stroke-width="1.8"/>
+      <circle cx="51.6" cy="84.1" r="17" fill="none" stroke="#F4D28A" stroke-width="0.6" opacity=".7"/>
+      <text x="51.6" y="93.5" text-anchor="middle" font-size="24" font-weight="700" font-family="serif" fill="#F4D28A">花</text>
+    </g>
+    <rect x="1" y="1" width="101.2" height="166.2" rx="4.5" fill="none" stroke="#7D1712" stroke-width="1.6"/>
   </svg>`;
 }
 

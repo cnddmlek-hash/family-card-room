@@ -22,6 +22,8 @@ const S = {
 };
 let sidSeq = 0;
 let walletModalCtx = null;
+let walletTab = 'wallet'; // 'wallet' | 'banker'
+let bankerVerified = false;
 const $ = (sel, root = document) => root.querySelector(sel);
 
 // ============================================================
@@ -169,7 +171,7 @@ function localRoomHtml() {
     const w = localWins(a.id);
     return `<div class="seat-row">
       <span class="seat-num">${i + 1}</span><span class="seat-av">${esc(a.emoji)}</span>
-      <span class="seat-info"><b>${esc(a.name)}</b><i>@${esc(a.handle)}${a.pin ? ' 🔒' : ''}${w.total ? ` · 🏆 ${w.total}승` : ''}</i></span>
+      <span class="seat-info"><b>${esc(a.name)}${wallet.isBanker(a.id) ? ' <span class="banker-badge" title="은행장">🏦</span>' : ''}</b><i>@${esc(a.handle)}${a.pin ? ' 🔒' : ''}${w.total ? ` · 🏆 ${w.total}승` : ''}</i></span>
       <span class="seat-coins">🪙 ${fmt(a.balance)}</span>
       <button class="icon-btn" data-lobby="seat-remove" data-id="${s.id}" aria-label="빼기">✕</button>
     </div>`;
@@ -208,7 +210,7 @@ function onlineRoomHtml() {
     const w = onlineWins(p.id);
     return `<div class="seat-row ${p.connected === false ? 'out' : ''}">
       <span class="seat-av">${esc(p.emoji)}</span>
-      <span class="seat-info"><b>${esc(p.name)}</b>${p.isHost ? ' <span class="mini-tag">방장</span>' : ''}${p.isBot ? ' <span class="mini-tag">AI 봇</span>' : ''}${p.id === o.meId ? ' <span class="mini-tag me">나</span>' : ''}
+      <span class="seat-info"><b>${esc(p.name)}${(o.bankerId || 'host') === p.id ? ' <span class="banker-badge" title="은행장">🏦</span>' : ''}</b>${p.isHost ? ' <span class="mini-tag">방장</span>' : ''}${p.isBot ? ' <span class="mini-tag">AI 봇</span>' : ''}${p.id === o.meId ? ' <span class="mini-tag me">나</span>' : ''}
         <i>${p.handle ? '@' + esc(p.handle) + ' · ' : ''}🪙 ${fmt(p.coins ?? 0)}${w.total ? ` · 🏆 ${w.total}승` : ''}</i></span>
       ${isHost && p.isBot ? `<button class="icon-btn" data-lobby="bot-remove" data-id="${p.id}" aria-label="봇 빼기">✕</button>` : `<span class="seat-coins">${p.isHost ? '👑' : p.isBot ? '🤖' : '📱'}</span>`}
     </div>`;
@@ -306,7 +308,7 @@ async function createOnlineRoom() {
     const code = uid(6);
     try {
       const api = await startHost(code, { onData: onHostData, onLeave: onGuestLeave, onError: (err) => toast(describeNetError(err), 'warn', 4000) });
-      S.online = { code, hostApi: api, guestApi: null, meId: 'host', players: [hostProfile()], wins: {} };
+      S.online = { code, hostApi: api, guestApi: null, meId: 'host', players: [hostProfile()], wins: {}, bankerId: 'host' };
       S.mode = 'host'; S.tab = 'online'; S.session = null;
       updateURL(code);
       closeLoading();
@@ -335,7 +337,7 @@ async function joinOnlineRoom(code) {
       onClose: () => { toast('방장과 연결이 끊겼어요. 다시 들어와 주세요.', 'warn', 4000); leaveOnlineRoom(true); },
       onError: (err) => toast(describeNetError(err), 'warn', 4000),
     });
-    S.online = { code, hostApi: null, guestApi: api, meId: null, players: [], wins: {} };
+    S.online = { code, hostApi: null, guestApi: api, meId: null, players: [], wins: {}, bankerId: 'host' };
     S.mode = 'guest'; S.tab = 'online'; S.session = null;
     const a = wallet.getActive();
     api.send({ t: 'hello', profile: { handle: a.handle, name: a.name, emoji: a.emoji, balance: a.balance } });
@@ -348,7 +350,11 @@ async function joinOnlineRoom(code) {
 }
 
 function publicRoom() {
-  return { code: S.online.code, players: S.online.players, wins: S.online.wins };
+  return {
+    code: S.online.code, players: S.online.players, wins: S.online.wins,
+    bankerId: S.online.bankerId || 'host',
+    houseOpts: loadSavedOpts(GAME_BY_ID.gostop), // 은행장·규칙 금액은 방장 설정을 방에 동기화
+  };
 }
 function broadcastRoom() {
   if (S.mode === 'host' && S.online && S.online.hostApi) S.online.hostApi.broadcast({ t: 'room', room: publicRoom() });
@@ -358,6 +364,8 @@ function applyRoom(room) {
   S.online.players = room.players || [];
   S.online.wins = room.wins || {};
   if (room.code) S.online.code = room.code;
+  if (room.bankerId) S.online.bankerId = room.bankerId;
+  if (room.houseOpts && typeof room.houseOpts === 'object') S.online.houseOpts = room.houseOpts;
 }
 function updateURL(code) { try { history.replaceState(null, '', `${location.pathname}?room=${code}`); } catch (e) { /* ignore */ } }
 function clearRoomParam() { try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ } }
@@ -408,6 +416,15 @@ function onHostData(peerId, msg) {
     return;
   }
   if (msg.t === 'action') { hostOnAction(peerId, msg.action); return; }
+  if (msg.t === 'bankOp') {
+    if ((S.online.bankerId || 'host') !== peerId) {
+      S.online.hostApi.send(peerId, { t: 'toast', text: '🏦 은행장만 할 수 있어요', kind: 'warn' });
+      return;
+    }
+    const r = hostBankOpApply(msg.op || {});
+    if (r && r.error) S.online.hostApi.send(peerId, { t: 'toast', text: '🏦 ' + r.error, kind: 'warn' });
+    return;
+  }
   if (msg.t === 'balance') {
     const p = S.online.players.find((x) => x.id === peerId);
     if (p) { p.coins = Math.max(0, Math.round(Number(msg.balance) || 0)); broadcastRoom(); if (S.screen === 'lobby') renderLobby(); }
@@ -479,6 +496,7 @@ function onGuestData(msg) {
   if (msg.t === 'toast') { toast(msg.text || '', msg.kind || 'info', 3200); return; }
   if (msg.t === 'receive') { guestHandleReceive(msg); return; }
   if (msg.t === 'game') { onGuestGame(msg); return; }
+  if (msg.t === 'bankApply') { onGuestBankApply(msg); return; }
   if (msg.t === 'lobby') {
     S.session = null; S.screen = 'lobby'; S.curtain = false;
     renderLobby();
@@ -509,12 +527,18 @@ function sendBalanceToHost() {
 // ============================================================
 function openWalletModal() {
   if (!wallet.getActive()) { openAccountForm(null, { first: true, onDone: () => openWalletModal() }); return; }
-  const m = showModal({ title: '가족 지갑', emoji: '💰', className: 'wallet-modal', body: '<div id="wallet-body"></div>', onClose: () => { walletModalCtx = null; } });
+  walletTab = 'wallet';
+  bankerVerified = false;
+  const m = showModal({ title: '가족 지갑', emoji: '💰', className: 'wallet-modal', body: '<div id="wallet-body"></div>', onClose: () => { walletModalCtx = null; walletTab = 'wallet'; bankerVerified = false; } });
   walletModalCtx = m;
   m.el.onclick = (e) => {
+    const bt = e.target.closest('[data-bk]');
+    if (bt && !bt.disabled) { handleBankClick(bt); return; }
     const t = e.target.closest('[data-w]'); if (!t || t.disabled) return;
     const cmd = t.dataset.w;
-    if (cmd === 'transfer') openTransferModal();
+    if (cmd === 'tab-wallet') { walletTab = 'wallet'; renderWalletBody(); }
+    else if (cmd === 'tab-banker') tryOpenBankerTab();
+    else if (cmd === 'transfer') openTransferModal();
     else if (cmd === 'refill') doRefill();
     else if (cmd === 'backup') openBackupModal();
     else if (cmd === 'newacc') openAccountForm(null, { onDone: () => { renderWalletBody(); renderTopbar(); renderLobbySafe(); } });
@@ -538,7 +562,19 @@ function txTitle(t) {
   if (t.type === 'refill') return '무료 파산 리필';
   if (t.type === 'initial') return '가입 축하 기본 코인';
   if (t.type === 'backup') return t.memo || '백업 복원';
+  if (t.type === 'bank_mint') return t.memo || '은행장 지급';
+  if (t.type === 'bank_reclaim') return t.memo || '은행장 회수';
+  if (t.type === 'bank_adjust') return t.memo || '은행장 조정';
+  if (t.type === 'bank_reset') return t.memo || '새 판 초기화';
   return t.memo || '변동';
+}
+const TX_ICON = { initial: '🎉', send: '📤', receive: '📥', game: '🎮', bonus: '👑', refill: '🎁', backup: '🔑', bank_mint: '🏦', bank_reclaim: '🏦', bank_adjust: '✏️', bank_reset: '🔄' };
+
+function walletTabsHtml() {
+  return `<div class="wm-tabs" role="tablist">
+    <button class="wm-tab ${walletTab === 'wallet' ? 'on' : ''}" data-w="tab-wallet" role="tab">👛 내 지갑</button>
+    <button class="wm-tab ${walletTab === 'banker' ? 'on' : ''}" data-w="tab-banker" role="tab">🏦 은행장</button>
+  </div>`;
 }
 
 function renderWalletBody() {
@@ -547,13 +583,14 @@ function renderWalletBody() {
   if (!body) return;
   const accs = wallet.accounts(); const acc = wallet.getActive();
   if (!acc) { body.innerHTML = '<div class="empty-note">계정이 없어요.</div>'; return; }
+  if (walletTab === 'banker') { body.innerHTML = walletTabsHtml() + bankerPanelHtml(); return; }
   const txs = wallet.txList(acc.id).slice(0, 30);
-  const txIcon = { initial: '🎉', send: '📤', receive: '📥', game: '🎮', bonus: '👑', refill: '🎁', backup: '🔑' };
   body.innerHTML = `
+    ${walletTabsHtml()}
     <div class="wallet-hero">
       <div class="wh-avatar">${esc(acc.emoji)}</div>
       <div class="wh-info">
-        <div class="wh-name">${esc(acc.name)} <span class="wh-handle">@${esc(acc.handle)}</span>${acc.pin ? ' 🔒' : ''}</div>
+        <div class="wh-name">${esc(acc.name)} ${wallet.isBanker(acc.id) ? '<span class="banker-badge" title="은행장">🏦</span> ' : ''}<span class="wh-handle">@${esc(acc.handle)}</span>${acc.pin ? ' 🔒' : ''}</div>
         <div class="wh-balance">🪙 ${fmt(acc.balance)} <small>코인</small></div>
       </div>
     </div>
@@ -570,7 +607,7 @@ function renderWalletBody() {
     <h4 class="w-sec">👨‍👩‍👧‍👦 가족 아이디 <small>탭해서 대표 계정 바꾸기</small></h4>
     <div class="acc-list">
       ${accs.map((a) => `<div class="acc-row ${a.id === acc.id ? 'active' : ''}">
-        <button class="acc-pick" data-w="switch" data-id="${esc(a.id)}"><span class="acc-av">${esc(a.emoji)}</span><span class="acc-txt"><b>${esc(a.name)}</b> <i>@${esc(a.handle)}${a.pin ? ' 🔒' : ''}</i></span><span class="acc-bal">🪙 ${fmt(a.balance)}</span></button>
+        <button class="acc-pick" data-w="switch" data-id="${esc(a.id)}"><span class="acc-av">${esc(a.emoji)}</span><span class="acc-txt"><b>${esc(a.name)}${wallet.isBanker(a.id) ? ' <span class="banker-badge" title="은행장">🏦</span>' : ''}</b> <i>@${esc(a.handle)}${a.pin ? ' 🔒' : ''}</i></span><span class="acc-bal">🪙 ${fmt(a.balance)}</span></button>
         <button class="icon-btn" data-w="edit" data-id="${esc(a.id)}" title="수정">✏️</button>
         <button class="icon-btn" data-w="del" data-id="${esc(a.id)}" title="삭제">🗑️</button>
       </div>`).join('')}
@@ -578,11 +615,310 @@ function renderWalletBody() {
     <h4 class="w-sec">📜 입출금 내역 <small>@${esc(acc.handle)} · 최근 ${txs.length}건</small></h4>
     <div class="tx-list">
       ${txs.length ? txs.map((t) => `<div class="tx-row">
-          <span class="tx-ic">${txIcon[t.type] || '•'}</span>
+          <span class="tx-ic">${TX_ICON[t.type] || '•'}</span>
           <span class="tx-txt"><b>${esc(txTitle(t))}</b><i>${timeAgo(t.ts)} · 잔액 ${fmt(t.bal)}</i></span>
           <span class="tx-amt ${t.delta > 0 ? 'plus' : t.delta < 0 ? 'minus' : ''}">${t.delta > 0 ? '+' : ''}${fmt(t.delta)}</span>
         </div>`).join('') : '<div class="empty-note">아직 내역이 없어요.</div>'}
     </div>`;
+}
+
+// ============================================================
+// 🏦 은행장 (Banker / Treasurer) 패널
+// ============================================================
+function onlineBankerId() { return (S.online && S.online.bankerId) || 'host'; }
+function isOnlineBanker() {
+  if (S.mode === 'host') return onlineBankerId() === 'host';
+  if (S.mode === 'guest' && S.online) return onlineBankerId() === S.online.meId;
+  return false;
+}
+function onlineBankerName() {
+  const id = onlineBankerId();
+  const p = S.online && S.online.players.find((x) => x.id === id);
+  return p ? p.name : '방장';
+}
+function bankMembers() {
+  if (S.mode === 'local') return wallet.accounts().map((a) => ({ id: a.id, name: a.name, emoji: a.emoji, balance: a.balance }));
+  if (!S.online) return [];
+  return S.online.players.filter((p) => !p.isBot).map((p) => ({
+    id: p.id, name: p.name + (p.isHost ? ' (방장)' : ''), emoji: p.emoji, balance: p.coins || 0,
+  }));
+}
+function bankerPinAccount() {
+  if (S.mode === 'local') return wallet.getBanker();
+  if (isOnlineBanker()) return wallet.getActive();
+  return null;
+}
+function canUseBankerPanel() { return S.mode === 'local' || isOnlineBanker(); }
+function tryOpenBankerTab() {
+  if (!canUseBankerPanel()) { walletTab = 'banker'; renderWalletBody(); return; }
+  const need = bankerPinAccount();
+  if (need && need.pin && !bankerVerified) {
+    modalPin([{ id: need.id, name: need.name }], () => { bankerVerified = true; walletTab = 'banker'; renderWalletBody(); });
+    return;
+  }
+  bankerVerified = true;
+  walletTab = 'banker';
+  renderWalletBody();
+}
+
+function bankerPanelHtml() {
+  const online = S.mode !== 'local';
+  const iAmBanker = canUseBankerPanel();
+  const bankerAcc = online ? null : wallet.getBanker();
+  const bankerId = online ? onlineBankerId() : (bankerAcc ? bankerAcc.id : null);
+  const bankerLabel = online ? onlineBankerName() : (bankerAcc ? `${bankerAcc.emoji} ${bankerAcc.name}` : '아직 없음');
+  const members = bankMembers();
+  const base = wallet.START_BALANCE;
+  const rows = members.map((m) => ({ ...m, base, net: m.balance - base }));
+  const total = rows.reduce((s, r) => s + r.balance, 0);
+  const ledger = wallet.bankLedger(40);
+  const opts = (list) => list.map((m) => `<option value="${esc(m.id)}">${esc(m.emoji + ' ' + m.name)} · 🪙 ${fmt(m.balance)}</option>`).join('');
+  const quick = (forId) => [1000, 5000, 10000, 50000].map((q) => `<button type="button" class="chip-btn" data-bk="quick" data-for="${forId}" data-amt="${q}">+${fmt(q)}</button>`).join('');
+  const dis = iAmBanker ? '' : 'disabled';
+  const bankerControl = online
+    ? (S.mode === 'host' ? `<div class="bank-row"><label class="opt-label" for="bk-banker">은행장 변경</label><div class="bank-inline"><select id="bk-banker">${members.map((m) => `<option value="${esc(m.id)}" ${m.id === bankerId ? 'selected' : ''}>${esc(m.emoji + ' ' + m.name)}</option>`).join('')}</select><button type="button" class="btn btn-ghost sm" data-bk="setbanker">넘기기</button></div></div>` : '')
+    : `<div class="bank-row"><label class="opt-label" for="bk-banker">은행장 변경</label><div class="bank-inline"><select id="bk-banker">${members.map((m) => `<option value="${esc(m.id)}" ${m.id === bankerId ? 'selected' : ''}>${esc(m.emoji + ' ' + m.name)}</option>`).join('')}</select><button type="button" class="btn btn-ghost sm" data-bk="setbanker">지정</button></div></div>`;
+  return `
+    <div class="bank-head">
+      <div class="bank-who">🏦 <b>은행장</b> · ${esc(bankerLabel)}</div>
+      <div class="bank-sub">${online
+        ? '온라인 방에서는 방장이 기본 은행장이에요. 방장이 가족에게 넘겨줄 수 있어요.'
+        : '가족이 정한 은행장이 코인을 찍어 주고(지급)·거둬가고(회수)·잔액을 맞춰요. 은행장에게 PIN이 있으면 PIN을 확인한 뒤에만 조작할 수 있어요.'}</div>
+      ${bankerControl}
+      ${iAmBanker ? '' : '<div class="hint-box warn">🔒 지금은 은행장만 조작할 수 있어요. 정산표·장부는 누구나 볼 수 있어요.</div>'}
+    </div>
+    <section class="bank-card">
+      <h4>🪙 코인 지급 (발행) <small>은행에서 새 코인을 찍어 줘요</small></h4>
+      <div class="bank-fields">
+        <select id="bk-mint-target"><option value="__all">👥 전체 (모두에게)</option>${opts(members)}</select>
+        <div class="quick-row">${quick('bk-mint-amt')}</div>
+        <input id="bk-mint-amt" type="number" inputmode="numeric" min="1" step="100" placeholder="금액 (코인)">
+        <input id="bk-mint-memo" type="text" maxlength="24" placeholder="메모 (선택 · 예: 판돈 지원)">
+        <button type="button" class="btn btn-primary" data-bk="mint" ${dis}>🪙 지급하기</button>
+      </div>
+    </section>
+    <section class="bank-card">
+      <h4>🧾 코인 회수 (차감) <small>잔액 한도 안에서 뺏어요</small></h4>
+      <div class="bank-fields">
+        <select id="bk-take-target">${opts(members)}</select>
+        <div class="quick-row">${quick('bk-take-amt')}</div>
+        <input id="bk-take-amt" type="number" inputmode="numeric" min="1" step="100" placeholder="금액 (코인)">
+        <input id="bk-take-memo" type="text" maxlength="24" placeholder="메모 (선택 · 예: 벌칙금)">
+        <button type="button" class="btn btn-peach" data-bk="reclaim" ${dis}>🧾 회수하기</button>
+      </div>
+    </section>
+    <section class="bank-card">
+      <h4>✏️ 잔액 직접 맞추기 <small>실제 정산 금액으로 정확히</small></h4>
+      <div class="bank-fields">
+        <select id="bk-set-target">${opts(members)}</select>
+        <input id="bk-set-amt" type="number" inputmode="numeric" min="0" step="100" placeholder="바꿀 잔액 (코인)">
+        <button type="button" class="btn btn-ghost" data-bk="adjust" ${dis}>✏️ 이 잔액으로 맞추기</button>
+        <div class="bank-note">기록은 ‘은행장 조정’으로 남아요.</div>
+      </div>
+    </section>
+    <section class="bank-card">
+      <h4>📊 가족별 손익 정산표 <small>기본 ${fmt(base)} 대비</small></h4>
+      <table class="bank-table">
+        <thead><tr><th>가족</th><th>현재 잔액</th><th>손익</th></tr></thead>
+        <tbody>
+          ${rows.map((r) => `<tr><td>${esc(r.emoji)} ${esc(r.name)}</td><td>🪙 ${fmt(r.balance)}</td><td class="bank-net ${r.net > 0 ? 'up' : r.net < 0 ? 'down' : ''}">${r.net > 0 ? '+' : ''}${fmt(r.net)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty-note">가족이 없어요</td></tr>'}
+        </tbody>
+        <tfoot><tr><td>합계</td><td>🪙 ${fmt(total)}</td><td class="bank-net">${total - base * rows.length > 0 ? '+' : ''}${fmt(total - base * rows.length)}</td></tr></tfoot>
+      </table>
+    </section>
+    <section class="bank-card">
+      <h4>🔄 새 판 초기화 (리셋)</h4>
+      <div class="bank-fields">
+        <input id="bk-reset-amt" type="number" inputmode="numeric" min="0" step="1000" value="${base}" placeholder="시작 금액">
+        <button type="button" class="btn btn-danger" data-bk="reset" ${dis}>🔄 모두 이 금액으로 초기화</button>
+        <div class="bank-note">두 번 확인한 뒤 모든 가족 잔액을 이 금액으로 되돌려요. (기본 ${fmt(base)}코인)</div>
+      </div>
+    </section>
+    <section class="bank-card">
+      <h4>📜 전체 은행 장부 <small>최근 ${ledger.length}건</small></h4>
+      <div class="tx-list bank-ledger">
+        ${ledger.length ? ledger.map((t) => `<div class="tx-row">
+          <span class="tx-ic">${TX_ICON[t.type] || '•'}</span>
+          <span class="tx-txt"><b>${esc(t.name)} · ${esc(txTitle(t))}</b><i>${timeAgo(t.ts)} · 잔액 ${fmt(t.bal)}</i></span>
+          <span class="tx-amt ${t.delta > 0 ? 'plus' : t.delta < 0 ? 'minus' : ''}">${t.delta > 0 ? '+' : ''}${fmt(t.delta)}</span>
+        </div>`).join('') : '<div class="empty-note">아직 장부 기록이 없어요.</div>'}
+      </div>
+    </section>`;
+}
+
+function readBankInt(id) {
+  const el = walletModalCtx && walletModalCtx.body.querySelector('#' + id);
+  if (!el) return NaN;
+  const raw = String(el.value).trim();
+  if (raw === '') return NaN;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.round(n) : NaN;
+}
+
+function setBankerOnline(pid) {
+  if (S.mode !== 'host' || !S.online) return;
+  const p = S.online.players.find((x) => x.id === pid);
+  if (!p) return;
+  S.online.bankerId = pid;
+  const text = `🏦 ${p.name}님이 새 은행장이 되었어요!`;
+  S.online.hostApi.broadcast({ t: 'toast', text, kind: 'good' });
+  toast(text, 'good', 3000);
+  broadcastRoom(); renderLobbySafe(); renderWalletBody();
+}
+
+// 온라인 방 방장 기기에서 은행장 요청을 실제로 반영하고 각 폰에 전파
+function hostBankOpApply(op) {
+  if (!S.online || !S.online.hostApi) return { ok: false, error: '온라인 방이 없어요' };
+  const players = S.online.players.filter((p) => !p.isBot);
+  const hostAcc = wallet.getActive();
+  const applyHost = (p, delta, memo, txType) => {
+    if (p.isHost) {
+      if (hostAcc && delta !== 0) wallet.applyDelta(hostAcc.id, delta, memo, txType);
+      p.coins = hostAcc ? wallet.balanceOf(hostAcc.id) : Math.max(0, (p.coins || 0) + delta);
+    } else {
+      p.coins = Math.max(0, (p.coins || 0) + delta);
+      S.online.hostApi.send(p.id, { t: 'bankApply', delta, memo, txType });
+    }
+  };
+  const kind = op.kind;
+  const amount = Math.round(Number(op.amount));
+  let msg = '';
+  if (kind === 'mint') {
+    if (!Number.isFinite(amount) || amount < 1) return { ok: false, error: '지급할 금액을 확인해 주세요' };
+    const targets = op.target === '__all' ? players : players.filter((p) => p.id === op.target);
+    if (!targets.length) return { ok: false, error: '받을 가족을 골라 주세요' };
+    targets.forEach((p) => applyHost(p, amount, op.memo || '은행장 지급', 'bank_mint'));
+    msg = `🏦 은행장이 ${targets.map((p) => p.name).join(', ')}에게 ${fmt(amount)}코인씩 지급했어요!`;
+  } else if (kind === 'reclaim') {
+    if (!Number.isFinite(amount) || amount < 1) return { ok: false, error: '회수할 금액을 확인해 주세요' };
+    const p = players.find((x) => x.id === op.target);
+    if (!p) return { ok: false, error: '대상을 골라 주세요' };
+    const take = Math.min(amount, p.coins || 0);
+    applyHost(p, -take, op.memo || '은행장 회수', 'bank_reclaim');
+    msg = `🏦 은행장이 ${p.name}에게서 ${fmt(take)}코인을 회수했어요!`;
+  } else if (kind === 'adjust') {
+    const p = players.find((x) => x.id === op.target);
+    if (!p) return { ok: false, error: '대상을 골라 주세요' };
+    if (!Number.isFinite(amount) || amount < 0) return { ok: false, error: '잔액을 0 이상으로 입력해 주세요' };
+    const delta = amount - (p.coins || 0);
+    applyHost(p, delta, '은행장 조정', 'bank_adjust');
+    msg = `🏦 은행장이 ${p.name}의 잔액을 ${fmt(amount)}코인으로 맞췄어요!`;
+  } else if (kind === 'reset') {
+    if (!Number.isFinite(amount) || amount < 0) return { ok: false, error: '시작 금액을 0 이상으로 입력해 주세요' };
+    players.forEach((p) => {
+      const delta = amount - (p.coins || 0);
+      if (delta !== 0) applyHost(p, delta, '새 판 초기화', 'bank_reset');
+    });
+    msg = `🔄 은행장이 새 판을 시작했어요! 모두 ${fmt(amount)}코인으로 초기화!`;
+  } else {
+    return { ok: false, error: '알 수 없는 요청' };
+  }
+  S.online.hostApi.broadcast({ t: 'toast', text: msg, kind: 'good' });
+  toast(msg, 'good', 3200);
+  broadcastRoom(); renderTopbar(); renderWalletBody(); renderLobbySafe();
+  return { ok: true };
+}
+
+function onGuestBankApply(msg) {
+  const acc = wallet.getActive();
+  const delta = Math.round(Number(msg.delta) || 0);
+  if (!acc) return;
+  if (delta !== 0) {
+    wallet.applyDelta(acc.id, delta, msg.memo || '은행장', msg.txType || 'bank_adjust');
+    const meP = S.online && S.online.players.find((p) => p.id === S.online.meId);
+    if (meP) meP.coins = wallet.balanceOf(acc.id);
+    sendBalanceToHost();
+  }
+  if (msg.memo) toast(`🏦 은행장: ${msg.memo} ${delta >= 0 ? '+' : ''}${fmt(delta)}코인 (잔액 ${fmt(wallet.balanceOf(acc.id))})`, 'good', 3200);
+  renderTopbar(); renderWalletBody(); renderLobbySafe();
+}
+
+function handleBankClick(bt) {
+  const cmd = bt.dataset.bk;
+  if (cmd === 'quick') {
+    const inp = walletModalCtx.body.querySelector('#' + bt.dataset.for);
+    if (inp) { inp.value = bt.dataset.amt; inp.focus(); }
+    return;
+  }
+  if (cmd === 'setbanker') {
+    const sel = walletModalCtx.body.querySelector('#bk-banker');
+    const id = sel ? sel.value : '';
+    if (!id) return;
+    if (S.mode === 'local') {
+      const r = wallet.setBanker(id);
+      if (!r.ok) { toast(r.error, 'warn'); return; }
+      const b = wallet.getBanker();
+      bankerVerified = false;
+      if (b && b.pin) { walletTab = 'wallet'; toast(`🏦 ${b.name}님이 새 은행장이 되었어요. PIN을 확인하면 은행장 패널을 쓸 수 있어요.`, 'good', 3200); }
+      else toast(`🏦 ${b ? b.name : ''}님이 새 은행장이 되었어요!`, 'good', 3000);
+      renderWalletBody(); renderLobbySafe();
+    } else if (S.mode === 'host') {
+      setBankerOnline(id);
+    }
+    return;
+  }
+  if (!canUseBankerPanel()) { toast('🏦 은행장만 할 수 있어요', 'warn'); return; }
+  const need = bankerPinAccount();
+  if (need && need.pin && !bankerVerified) { walletTab = 'wallet'; tryOpenBankerTab(); return; }
+
+  const doOp = (op) => {
+    if (S.mode === 'local') {
+      let msg = '';
+      if (op.kind === 'mint') {
+        if (!Number.isFinite(op.amount) || op.amount < 1) { toast('지급할 금액을 1코인 이상 입력해 주세요.', 'warn'); return; }
+        const targets = op.target === '__all' ? wallet.accounts() : wallet.accounts().filter((a) => a.id === op.target);
+        if (!targets.length) { toast('받을 가족을 골라 주세요.', 'warn'); return; }
+        targets.forEach((a) => wallet.bankMint(a.id, op.amount, op.memo || '은행장 지급'));
+        msg = `🏦 ${targets.map((a) => a.name).join(', ')}에게 +${fmt(op.amount)}코인 지급!`;
+      } else if (op.kind === 'reclaim') {
+        if (!Number.isFinite(op.amount) || op.amount < 1) { toast('회수할 금액을 1코인 이상 입력해 주세요.', 'warn'); return; }
+        const r = wallet.bankReclaim(op.target, op.amount, op.memo || '은행장 회수');
+        if (!r.ok) { toast(r.error, 'warn'); return; }
+        msg = `🏦 ${r.name}에게서 ${fmt(-r.delta)}코인 회수! (잔액 ${fmt(r.balance)})`;
+      } else if (op.kind === 'adjust') {
+        if (!Number.isFinite(op.amount) || op.amount < 0) { toast('바꿀 잔액을 0 이상의 숫자로 입력해 주세요.', 'warn'); return; }
+        const r = wallet.bankAdjust(op.target, op.amount, '은행장 조정');
+        if (!r.ok) { toast(r.error, 'warn'); return; }
+        msg = `✏️ ${r.name}의 잔액을 ${fmt(r.balance)}코인으로 맞췄어요 (${r.delta >= 0 ? '+' : ''}${fmt(r.delta)})`;
+      } else if (op.kind === 'reset') {
+        if (!Number.isFinite(op.amount) || op.amount < 0) { toast('시작 금액을 0 이상의 숫자로 입력해 주세요.', 'warn'); return; }
+        const r = wallet.bankReset(op.amount, '새 판 초기화');
+        msg = `🔄 새 판 초기화! 모두 ${fmt(op.amount)}코인으로 (${r.count}명 변경)`;
+      }
+      if (msg) toast(msg, 'good', 3200);
+      renderTopbar(); renderWalletBody(); renderLobbySafe();
+      return;
+    }
+    if (S.mode === 'host') {
+      const r = hostBankOpApply(op);
+      if (r && r.error) toast('🏦 ' + r.error, 'warn');
+    } else if (S.mode === 'guest' && S.online && S.online.guestApi) {
+      S.online.guestApi.send({ t: 'bankOp', op });
+      toast('🏦 은행장 요청을 보냈어요…', 'info', 1600);
+    }
+  };
+
+  if (cmd === 'mint') {
+    const target = walletModalCtx.body.querySelector('#bk-mint-target').value;
+    const amount = readBankInt('bk-mint-amt');
+    const memo = (walletModalCtx.body.querySelector('#bk-mint-memo').value || '').trim();
+    doOp({ kind: 'mint', target, amount, memo });
+  } else if (cmd === 'reclaim') {
+    const target = walletModalCtx.body.querySelector('#bk-take-target').value;
+    const amount = readBankInt('bk-take-amt');
+    const memo = (walletModalCtx.body.querySelector('#bk-take-memo').value || '').trim();
+    doOp({ kind: 'reclaim', target, amount, memo });
+  } else if (cmd === 'adjust') {
+    const target = walletModalCtx.body.querySelector('#bk-set-target').value;
+    const amount = readBankInt('bk-set-amt');
+    doOp({ kind: 'adjust', target, amount });
+  } else if (cmd === 'reset') {
+    const amount = readBankInt('bk-reset-amt');
+    if (!Number.isFinite(amount) || amount < 0) { toast('시작 금액을 0 이상의 숫자로 입력해 주세요.', 'warn'); return; }
+    modalConfirm({ title: '새 판 초기화', text: `모든 가족의 잔액을 ${fmt(amount)}코인으로 되돌릴까요?`, okLabel: '초기화', danger: true, onOk: () => {
+      modalConfirm({ title: '정말 초기화할까요?', text: '지금 잔액과 손익이 모두 사라지고 새 판이 시작돼요. 되돌릴 수 없어요.', okLabel: '정말 초기화!', danger: true, onOk: () => doOp({ kind: 'reset', amount }) });
+    } });
+  }
 }
 
 function doRefill() {
@@ -665,7 +1001,7 @@ function modalAccountPicker() {
       ${accs.map((a) => {
         const isSeated = seated.has(a.id);
         const dis = isSeated || S.local.seats.length >= 6;
-        return `<div class="acc-row"><span class="acc-av">${esc(a.emoji)}</span><span class="acc-txt"><b>${esc(a.name)}</b> <i>@${esc(a.handle)}${a.pin ? ' 🔒' : ''}</i></span><span class="acc-bal">🪙 ${fmt(a.balance)}</span>
+        return `<div class="acc-row"><span class="acc-av">${esc(a.emoji)}</span><span class="acc-txt"><b>${esc(a.name)}${wallet.isBanker(a.id) ? ' <span class="banker-badge" title="은행장">🏦</span>' : ''}</b> <i>@${esc(a.handle)}${a.pin ? ' 🔒' : ''}</i></span><span class="acc-bal">🪙 ${fmt(a.balance)}</span>
           <button class="btn ${isSeated ? 'btn-ghost' : 'btn-primary'} sm" data-pick="${esc(a.id)}" ${dis ? 'disabled' : ''}>${isSeated ? '앉아 있어요' : '앉히기'}</button></div>`;
       }).join('')}
     </div>
@@ -880,11 +1216,51 @@ function modalConfirm({ title, text, okLabel = '확인', cancelLabel = '취소',
 // ============================================================
 // 게임 시작 · 진행 · 동기화
 // ============================================================
+// ============================================================
+// 게임 옵션 저장 (우리 집 기본값 — localStorage) · 온라인 방 동기화
+// ============================================================
+const OPTS_KEY = (gameId) => `fcr_opts_${gameId}_v1`;
+
+function clampOptVal(o, v) {
+  if (o.choices) return o.choices.some((c) => c.v === v) ? v : o.def;
+  let n = Number(v);
+  if (!Number.isFinite(n)) n = o.def;
+  n = Math.round(n);
+  const min = o.min ?? 0;
+  const max = o.max ?? 10000000;
+  return Math.max(min, Math.min(max, n));
+}
+function defaultOpts(game) {
+  return Object.fromEntries((game.options || []).map((o) => [o.key, o.def]));
+}
+function loadSavedOpts(game) {
+  const out = defaultOpts(game);
+  if (!game || !(game.options || []).length) return out;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(OPTS_KEY(game.id)) || 'null'); } catch (e) { saved = null; }
+  if (!saved || typeof saved !== 'object') return out;
+  for (const o of game.options || []) {
+    if (saved[o.key] !== undefined) out[o.key] = clampOptVal(o, saved[o.key]);
+  }
+  return out;
+}
+function saveOpts(game, opts) {
+  try { localStorage.setItem(OPTS_KEY(game.id), JSON.stringify(opts)); } catch (e) { /* ignore */ }
+}
+function resetSavedOpts(game) {
+  try { localStorage.removeItem(OPTS_KEY(game.id)); } catch (e) { /* ignore */ }
+}
+
 function optionSummary(game, opts) {
   const parts = [];
   for (const o of game.options || []) {
-    const c = o.choices.find((x) => x.v === opts[o.key]);
-    if (c) parts.push(`${o.label} ${c.label}`);
+    if (o.house) continue; // 우리 집 규칙 금액은 상단바에 다 적지 않는다
+    if (o.choices) {
+      const c = o.choices.find((x) => x.v === opts[o.key]);
+      if (c) parts.push(`${o.label} ${c.label}`);
+    } else if (opts[o.key] !== undefined) {
+      parts.push(`${o.label} ${fmt(opts[o.key])}${o.unit || '코인'}`);
+    }
   }
   return parts.join(' · ');
 }
@@ -893,9 +1269,15 @@ function openGameStartModal(gameId) {
   const game = GAME_BY_ID[gameId];
   if (!game) return;
   if (S.mode === 'guest') { toast('방장이 게임을 골라요! 잠시만 기다려 주세요 😊', 'info', 2600); return; }
-  const localOpts = Object.fromEntries((game.options || []).map((o) => [o.key, o.def]));
+  const opts = loadSavedOpts(game);
+  const optDefs = game.options || [];
+  const choiceOpts = optDefs.filter((o) => o.choices);
+  const houseOpts = optDefs.filter((o) => !o.choices);
+  let houseOpen = false;
   const m = showModal({ title: `${game.emoji} ${game.name}`, body: '<div id="gsm-body"></div>', className: 'start-modal', dismissible: true });
   const body = m.body.querySelector('#gsm-body');
+  const persist = () => { saveOpts(game, opts); if (S.mode === 'host') broadcastRoom(); };
+  const houseSummary = () => houseOpts.map((o) => `${o.label.split(' ')[0]} ${fmt(opts[o.key])}`).join(' · ');
   function renderBody() {
     const members = participants();
     const playable = members.slice(0, game.maxPlayers);
@@ -904,7 +1286,14 @@ function openGameStartModal(gameId) {
     body.innerHTML = `
       <p class="gsm-desc">${esc(game.desc)}</p>
       <ul class="rules-list">${game.rules.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
-      ${(game.options || []).length ? `<div class="gsm-opt"><h4>게임 설정</h4>${game.options.map((o) => `<div class="opt-row"><span class="opt-label">${esc(o.label)}</span><div class="opt-choices">${o.choices.map((c) => `<button type="button" class="chip-btn ${localOpts[o.key] === c.v ? 'sel' : ''}" data-opt="${o.key}" data-val='${esc(JSON.stringify(c.v))}'>${esc(c.label)}</button>`).join('')}</div></div>`).join('')}</div>` : ''}
+      ${choiceOpts.length ? `<div class="gsm-opt"><h4>게임 설정</h4>${choiceOpts.map((o) => `<div class="opt-row"><span class="opt-label">${esc(o.label)}</span><div class="opt-choices">${o.choices.map((c) => `<button type="button" class="chip-btn ${opts[o.key] === c.v ? 'sel' : ''}" data-opt="${o.key}" data-val='${esc(JSON.stringify(c.v))}'>${esc(c.label)}</button>`).join('')}</div></div>`).join('')}</div>` : ''}
+      ${houseOpts.length ? `<details class="gsm-house" ${houseOpen ? 'open' : ''}>
+        <summary>🏠 우리 집 규칙 금액 <small>${esc(houseSummary())}</small></summary>
+        <div class="gsm-house-body">
+          ${houseOpts.map((o) => `<div class="opt-row house-row"><label class="opt-label" for="opt-${esc(o.key)}">${esc(o.label)}</label><div class="opt-num-wrap"><input id="opt-${esc(o.key)}" class="opt-num" type="number" inputmode="numeric" min="${o.min ?? 0}" max="${o.max ?? 10000000}" step="${o.step ?? 100}" value="${esc(opts[o.key])}" data-optnum="${esc(o.key)}"><span>${esc(o.unit || '코인')}</span></div></div>`).join('')}
+          <div class="gsm-house-foot"><span class="gsm-house-note">적어 둔 금액은 이 기기에 저장돼요${S.mode === 'host' ? ' · 온라인 방에서는 방장 설정이 모든 폰에 적용돼요' : ''}.</span><button type="button" class="btn btn-ghost sm" data-gsm="resetopts">기본값 복원</button></div>
+        </div>
+      </details>` : ''}
       <div class="gsm-players">
         <h4>참가자 (${playable.length}명) ${members.length > game.maxPlayers ? `<small>— 이 게임은 최대 ${game.maxPlayers}명까지만 참여해요</small>` : ''}</h4>
         <div class="gsm-plist">${playable.map((p) => `<span class="gsm-chip">${esc(p.emoji)} ${esc(p.name)}${p.isBot ? ' 🤖' : ''}${game.betting && !p.isBot ? `<i>🪙 ${fmt(memberCoins(p))}</i>` : ''}</span>`).join('')}</div>
@@ -912,21 +1301,45 @@ function openGameStartModal(gameId) {
         ${canAddBot ? `<button type="button" class="btn btn-sage sm" data-gsm="addbot">🤖 AI 봇 추가 (${playable.length}/${game.maxPlayers})</button>` : ''}
       </div>
       <p class="gsm-coin-note">${game.betting
-        ? `💰 지갑 코인이 오가는 게임이에요${(game.options || []).length ? ' — 위 설정에 따라 코인 변동이 달라져요.' : '.'} (AI 봇과 하면 코인은 은행에서 나와요)`
+        ? `💰 지갑 코인이 오가는 게임이에요${optDefs.length ? ' — 위 설정에 따라 코인 변동이 달라져요.' : '.'} (AI 봇과 하면 코인은 은행에서 나와요)`
         : `🎁 1등에게 우승 보너스 +${fmt(wallet.WIN_BONUS)}코인 (지갑으로 들어와요)`}</p>
       <div class="btn-row"><button type="button" class="btn btn-ghost" data-gsm="cancel">취소</button><button type="button" class="btn btn-primary big" data-gsm="start" ${enough ? '' : 'disabled'}>🚀 시작!</button></div>`;
   }
   renderBody();
+  body.addEventListener('toggle', (e) => { if (e.target && e.target.classList && e.target.classList.contains('gsm-house')) houseOpen = e.target.open; }, true);
+  const syncHouseSummary = () => { const sm = body.querySelector('.gsm-house summary small'); if (sm) sm.textContent = houseSummary(); };
+  body.oninput = (e) => {
+    const inp = e.target.closest('[data-optnum]'); if (!inp) return;
+    const o = houseOpts.find((x) => x.key === inp.dataset.optnum); if (!o) return;
+    const raw = String(inp.value).trim();
+    if (raw === '') return; // 비운 채 입력 중이면 기다린다
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0) return;
+    opts[o.key] = clampOptVal(o, n);
+    persist(); syncHouseSummary();
+  };
+  body.onchange = (e) => {
+    const inp = e.target.closest('[data-optnum]'); if (!inp) return;
+    const o = houseOpts.find((x) => x.key === inp.dataset.optnum); if (!o) return;
+    opts[o.key] = clampOptVal(o, inp.value);
+    inp.value = String(opts[o.key]);
+    persist(); syncHouseSummary();
+  };
   body.onclick = (e) => {
     const t = e.target.closest('[data-opt],[data-gsm]'); if (!t || t.disabled) return;
-    if (t.dataset.opt) { localOpts[t.dataset.opt] = JSON.parse(t.dataset.val); renderBody(); return; }
+    if (t.dataset.opt) { opts[t.dataset.opt] = JSON.parse(t.dataset.val); persist(); renderBody(); return; }
     const cmd = t.dataset.gsm;
     if (cmd === 'addbot') {
       if (S.mode === 'host') addBotHost(); else addBotLocal();
       renderBody();
-      if (S.screen === 'lobby') { /* 모달 뒤 로비 갱신은 닫을 때 */ }
+    } else if (cmd === 'resetopts') {
+      Object.assign(opts, defaultOpts(game));
+      resetSavedOpts(game);
+      if (S.mode === 'host') broadcastRoom();
+      renderBody();
+      toast('🏠 기본값으로 되돌렸어요', 'good');
     } else if (cmd === 'cancel') m.close();
-    else if (cmd === 'start') { m.close(); requestStart(gameId, localOpts); }
+    else if (cmd === 'start') { m.close(); requestStart(gameId, { ...opts }); }
   };
 }
 
@@ -1109,7 +1522,7 @@ function broadcastViews(s) {
     if (p.isHost || p.isBot) continue;
     const view = game.view(st, p.id);
     if (st.phase === 'done' && st.result) view.myDelta = st.result.deltas[p.id] || 0;
-    S.online.hostApi.send(p.id, { t: 'game', sid: s.sid, gameId: s.gameId, view });
+    S.online.hostApi.send(p.id, { t: 'game', sid: s.sid, gameId: s.gameId, view, opts: s.opts });
   }
 }
 
@@ -1142,10 +1555,11 @@ function onGuestGame(msg) {
   if (!game || !S.online) return;
   let s = S.session;
   if (!s || s.sid !== msg.sid) {
-    s = { sid: msg.sid, gameId: msg.gameId, game, opts: {}, round: 0, state: null, view: msg.view, viewerId: msg.view ? msg.view.me : null, resultApplied: false, resultModalShown: false, botTimer: null };
+    s = { sid: msg.sid, gameId: msg.gameId, game, opts: msg.opts || {}, round: 0, state: null, view: msg.view, viewerId: msg.view ? msg.view.me : null, resultApplied: false, resultModalShown: false, botTimer: null };
     S.session = s; S.screen = 'game'; S.curtain = false; S.tab = 'online';
     closeAllModals();
   }
+  if (msg.opts) s.opts = msg.opts;
   if (!msg.view) return;
   s.view = msg.view; s.viewerId = msg.view.me;
   if (msg.view.phase === 'done' && msg.view.result && !s.resultApplied) {
@@ -1292,7 +1706,8 @@ function showResultModal(s) {
   const emojiOf = (id) => members.find((m) => m.id === id)?.emoji || '';
   const winnerNames = (result.winners || []).map(nameOf);
   let title;
-  if (winnerNames.length === 0) title = result.title || '무승부!';
+  if (result.customTitle && result.title) title = result.title;
+  else if (winnerNames.length === 0) title = result.title || '무승부!';
   else if (winnerNames.length === 1) title = `${winnerNames[0]} 승리!`;
   else title = `${winnerNames.join(' · ')} 공동 우승!`;
   const rows = members.filter((m) => result.deltas && m.id in result.deltas).map((m) => {
@@ -1371,6 +1786,7 @@ boot();
 window.__fcr = {
   S, wallet, GAME_BY_ID, GAMES,
   startGame, backToLobby, openGameStartModal, openWalletModal, openTransferModal, openBonusModal,
+  hostBankOpApply, setBankerOnline, onGuestBankApply, onGuestGame, loadSavedOpts, saveOpts,
 };
 
 // UI 토스트가 HTML을 해석하지 않도록 안전 처리

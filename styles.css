@@ -339,13 +339,29 @@ p { margin: 0; }
 .myhand-wrap { background: rgba(255, 255, 255, .55); border-radius: 16px; padding: 6px 6px 8px; margin-top: 8px; }
 .empty-note { color: var(--ink2); font-size: 12.5px; font-weight: 600; text-align: center; padding: 8px; opacity: .8; }
 
-.hcard { display: inline-block; width: var(--hcard-w, 56px); line-height: 0; border-radius: 10px; box-shadow: 0 3px 8px rgba(120, 80, 50, .2); overflow: hidden; background: #fff; flex: 0 0 auto; }
+.hcard { display: inline-block; width: var(--hcard-w, 56px); line-height: 0; border-radius: 10px; box-shadow: 0 3px 8px rgba(120, 80, 50, .2); overflow: hidden; background: #fff; flex: 0 0 auto; position: relative; }
 .hcard .hsvg { width: 100%; height: auto; display: block; }
 .hcard-big { --hcard-w: 82px; }
 .hcard-table { --hcard-w: 54px; }
 .hcard-mini { --hcard-w: 36px; border-radius: 6px; }
 .hcard-tiny { --hcard-w: 25px; border-radius: 4px; box-shadow: 0 1px 3px rgba(120, 80, 50, .22); }
 .hcard.back { opacity: .95; }
+
+/* 전통 화투패 앞면: 이미지 + 월 숫자 배지 + 작은 족보 표시 */
+.hw-face { position: relative; display: block; width: 100%; line-height: 0; }
+.hw-img { width: 100%; height: auto; display: block; }
+.hw-month { position: absolute; top: 4%; left: 4%; min-width: 1.1em; padding: 0.03em 0.27em 0.07em; border-radius: 999px; background: #C42B23; color: #fff; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; font-size: max(8px, calc(var(--hcard-w, 56px) * 0.28)); font-weight: 900; line-height: 1.22; text-align: center; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; box-shadow: 0 0 0 1.5px #fff, 0 1px 3px rgba(0, 0, 0, .45); pointer-events: none; }
+.hw-month.hw-star { background: linear-gradient(160deg, #F7D774, #DFA52A); color: #5A2A0A; font-size: max(7px, calc(var(--hcard-w, 56px) * 0.24)); }
+.hw-mark { position: absolute; right: 4%; bottom: 4%; padding: 0.04em 0.34em 0.1em; border-radius: 999px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; font-size: max(7px, calc(var(--hcard-w, 56px) * 0.21)); font-weight: 800; line-height: 1.25; pointer-events: none; box-shadow: 0 1px 2px rgba(0, 0, 0, .3); }
+.mk-yeol { background: #1F6FB2; color: #fff; }
+.mk-godori { background: #1F6FB2; color: #fff; box-shadow: 0 0 0 1.5px #F7D774, 0 1px 2px rgba(0, 0, 0, .3); }
+.mk-ssang { background: #241408; color: #F4CF5E; }
+.mk-tti { background: #F5E6BF; color: #6D1109; }
+.mk-tti.tti-cheong { background: #2552B7; color: #fff; }
+.mk-tti.tti-cho { color: #1B3F9E; }
+.mk-tti.tti-hong { color: #A51C14; }
+.hcard-mini .hw-mark, .hcard-tiny .hw-mark { display: none; }
+.hcard-tiny .hw-month { box-shadow: 0 0 0 1px #fff; }
 
 .pcard { display: inline-block; width: var(--pcard-w, 52px); line-height: 0; border-radius: 8px; box-shadow: 0 3px 8px rgba(120, 80, 50, .2); flex: 0 0 auto; position: relative; }
 .pcard .psvg { width: 100%; height: auto; display: block; }
@@ -506,6 +522,52 @@ p { margin: 0; }
 .gs-gostop { background: #FFF7E0; border-radius: 16px; padding: 8px 10px; margin-top: 8px; text-align: center; box-shadow: 0 0 0 2px #F2C24B inset; }
 .gs-gs-title { font-size: 15px; font-weight: 900; margin-bottom: 6px; }
 .gs-parts { display: block; font-size: 12px; color: var(--ink2); font-weight: 700; margin-top: 2px; }
+.gs-celebrate { margin-top: 6px; text-align: center; font-weight: 900; font-size: 14px; line-height: 1.35; color: #7A1A12; background: linear-gradient(135deg, #FFF3C4, #FFE08A); border: 2px solid #E8B93E; border-radius: 14px; padding: 7px 10px; box-shadow: 0 3px 10px rgba(180, 120, 30, .25); animation: celebrate-pop .38s ease-out; }
+.gs-celebrate.ppeok2 { background: linear-gradient(135deg, #FFE2B8, #FFC27A); }
+.gs-celebrate.ppeok3, .gs-celebrate.president { background: linear-gradient(135deg, #FFE7B0, #FFC55A); border-color: #C42B23; color: #7A110B; }
+@keyframes celebrate-pop { from { transform: scale(.86); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* 고스톱 우리 집 규칙 금액 (접힌 설정) */
+.gsm-house { margin: 8px 0; border: 1.5px solid var(--line); border-radius: 14px; background: #FFF9F0; overflow: hidden; }
+.gsm-house summary { cursor: pointer; padding: 9px 12px; font-size: 13px; font-weight: 900; color: var(--ink); display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; list-style: none; }
+.gsm-house summary::-webkit-details-marker { display: none; }
+.gsm-house summary::after { content: '▾'; margin-left: auto; transition: transform .15s; font-size: 12px; color: var(--muted); }
+.gsm-house[open] summary::after { transform: rotate(180deg); }
+.gsm-house summary small { font-size: 11.5px; color: var(--ink2); font-weight: 700; }
+.gsm-house-body { padding: 2px 12px 10px; display: flex; flex-direction: column; gap: 5px; }
+.gsm-house .opt-label { min-width: 0; flex: 1 1 150px; font-size: 12px; }
+.opt-num-wrap { display: flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; color: var(--ink2); }
+.opt-num { width: 100px; border: 2px solid var(--line); border-radius: 10px; padding: 5px 8px; font: inherit; font-size: 13px; font-weight: 800; text-align: right; background: #fff; color: var(--ink); }
+.opt-num:focus { outline: none; border-color: var(--coral); }
+.gsm-house-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.gsm-house-note { font-size: 11px; color: var(--muted); font-weight: 600; flex: 1 1 160px; line-height: 1.4; }
+
+/* 🏦 은행장 패널 */
+.banker-badge { font-size: 12px; line-height: 1; vertical-align: -1px; }
+.wm-tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+.wm-tab { flex: 1; min-height: 42px; border-radius: 12px; border: 2px solid var(--line); background: #fff; font-weight: 900; font-size: 13.5px; color: var(--ink2); cursor: pointer; }
+.wm-tab.on { background: var(--coral); border-color: var(--coral); color: #fff; }
+.bank-head { background: linear-gradient(160deg, #FFF4D6, #FFE5B8); border-radius: 16px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.bank-who { font-size: 15px; font-weight: 900; }
+.bank-sub { font-size: 11.5px; color: var(--ink2); font-weight: 600; line-height: 1.45; }
+.bank-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.bank-inline { display: flex; gap: 5px; align-items: center; flex: 1 1 160px; }
+.bank-inline select { flex: 1; min-width: 0; }
+.bank-card { border: 1.5px solid var(--line); border-radius: 14px; background: #FFFCF6; padding: 9px 11px; display: flex; flex-direction: column; gap: 6px; }
+.bank-card h4 { margin: 0; font-size: 13.5px; font-weight: 900; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.bank-card h4 small { font-size: 11px; color: var(--muted); font-weight: 700; }
+.bank-fields { display: flex; flex-direction: column; gap: 5px; }
+.bank-fields select, .bank-fields input, .bank-inline select { min-height: 40px; padding: 7px 10px; border-radius: 11px; border: 2px solid var(--line); font-size: 14px; font-weight: 700; background: #fff; color: var(--ink); width: 100%; }
+.bank-fields input:focus, .bank-inline select:focus { outline: none; border-color: var(--coral); }
+.bank-note { font-size: 11px; color: var(--muted); font-weight: 600; }
+.bank-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.bank-table th { text-align: left; font-size: 11px; color: var(--muted); font-weight: 800; padding: 3px 4px; }
+.bank-table td { padding: 5px 4px; border-top: 1px solid #F0E0CC; font-weight: 800; }
+.bank-table td:nth-child(2), .bank-table th:nth-child(2), .bank-table td:nth-child(3), .bank-table th:nth-child(3) { text-align: right; white-space: nowrap; }
+.bank-net.up { color: #2F7A52; }
+.bank-net.down { color: #B0423A; }
+.bank-table tfoot td { border-top: 2px solid var(--line); font-weight: 900; }
+.bank-ledger { max-height: 220px; overflow-y: auto; }
 
 /* ---------- 커튼(가림막) ---------- */
 .curtain {

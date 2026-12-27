@@ -14,7 +14,8 @@ const listeners = new Set();
 function load(force = false) {
   if (state && !force) return state;
   try { state = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { state = null; }
-  if (!state || !Array.isArray(state.accounts)) state = { version: 1, accounts: [], activeId: null };
+  if (!state || !Array.isArray(state.accounts)) state = { version: 1, accounts: [], activeId: null, bankerId: null };
+  if (state.bankerId === undefined) state.bankerId = null;
   return state;
 }
 function save() {
@@ -77,6 +78,8 @@ export function createAccount({ handle, name, emoji, pin = '' }) {
   pushTx(acc, { ts: Date.now(), delta: START_BALANCE, type: 'initial', memo: '가입 축하! 기본 코인', peer: null, bal: START_BALANCE });
   st.accounts.push(acc);
   if (!st.activeId) st.activeId = h;
+  // 첫 계정(또는 은행장이 비어 있을 때)은 자동으로 은행장이 된다.
+  if (!st.bankerId || !st.accounts.some((a) => a.id === st.bankerId)) st.bankerId = h;
   save();
   return { ok: true, account: acc };
 }
@@ -100,6 +103,7 @@ export function updateAccount(id, patch = {}) {
     acc.id = h; acc.handle = h;
     const st = load();
     if (st.activeId === old) st.activeId = h;
+    if (st.bankerId === old) st.bankerId = h;
     try { if (sessionStorage.getItem(ACTIVE_KEY) === old) sessionStorage.setItem(ACTIVE_KEY, h); } catch (e) { /* ignore */ }
   }
   save();
@@ -112,6 +116,7 @@ export function deleteAccount(id) {
   if (i < 0) return false;
   st.accounts.splice(i, 1);
   if (st.activeId === id) st.activeId = st.accounts[0] ? st.accounts[0].id : null;
+  if (st.bankerId === id) st.bankerId = st.accounts[0] ? st.accounts[0].id : null;
   try { if (sessionStorage.getItem(ACTIVE_KEY) === id) sessionStorage.removeItem(ACTIVE_KEY); } catch (e) { /* ignore */ }
   save();
   return true;
@@ -257,7 +262,123 @@ export function importBackup(code) {
 }
 
 export function resetAll() {
-  state = { version: 1, accounts: [], activeId: null };
+  state = { version: 1, accounts: [], activeId: null, bankerId: null };
   try { localStorage.removeItem(KEY); sessionStorage.removeItem(ACTIVE_KEY); } catch (e) { /* ignore */ }
   emit();
+}
+
+// ============================================================
+// 🏦 은행장 (Banker / Treasurer)
+// ============================================================
+export const BANK_TX_TYPES = ['bank_mint', 'bank_reclaim', 'bank_adjust', 'bank_reset'];
+
+/** 현재 은행장 계정 id (없거나 계정이 사라졌으면 null) */
+export function getBankerId() {
+  const st = load();
+  if (st.bankerId && st.accounts.some((a) => a.id === st.bankerId)) return st.bankerId;
+  return null;
+}
+export function getBanker() { const id = getBankerId(); return id ? getAccount(id) : null; }
+export function isBanker(id) { return !!id && getBankerId() === id; }
+
+/** 은행장 지정 (null 이면 해제). 계정이 있으면 그 계정이 은행장이 된다. */
+export function setBanker(id) {
+  const st = load();
+  if (id === null || id === undefined || id === '') { st.bankerId = null; save(); return { ok: true, bankerId: null }; }
+  if (!st.accounts.some((a) => a.id === id)) return { ok: false, error: '계정을 찾을 수 없어요.' };
+  st.bankerId = id;
+  save();
+  return { ok: true, bankerId: id };
+}
+
+/** 은행장이 비어 있으면 첫 계정을 자동 지정 */
+export function ensureBanker() {
+  const st = load();
+  if (!st.bankerId || !st.accounts.some((a) => a.id === st.bankerId)) {
+    st.bankerId = st.accounts[0] ? st.accounts[0].id : null;
+    save();
+  }
+  return st.bankerId;
+}
+
+/** 코인 지급(발행): 은행에서 새 코인을 찍어 준다 */
+export function bankMint(targetId, amount, memo = '') {
+  const amt = Math.round(Number(amount));
+  if (!Number.isFinite(amt) || amt < 1) return { ok: false, error: '지급할 금액을 1코인 이상 입력해 주세요.' };
+  const acc = getAccount(targetId);
+  if (!acc) return { ok: false, error: '계정을 찾을 수 없어요.' };
+  acc.balance += amt;
+  pushTx(acc, { ts: Date.now(), delta: amt, type: 'bank_mint', memo: memo || '은행장 지급', peer: '은행', bal: acc.balance });
+  save();
+  return { ok: true, delta: amt, balance: acc.balance, name: acc.name };
+}
+
+/** 코인 회수(차감): 잔액 한도 안에서 뺏는다 (0 미만으로 내려가지 않음) */
+export function bankReclaim(targetId, amount, memo = '') {
+  const amt = Math.round(Number(amount));
+  if (!Number.isFinite(amt) || amt < 1) return { ok: false, error: '회수할 금액을 1코인 이상 입력해 주세요.' };
+  const acc = getAccount(targetId);
+  if (!acc) return { ok: false, error: '계정을 찾을 수 없어요.' };
+  const d = -Math.min(amt, acc.balance);
+  acc.balance += d;
+  pushTx(acc, { ts: Date.now(), delta: d, type: 'bank_reclaim', memo: memo || '은행장 회수', peer: '은행', bal: acc.balance });
+  save();
+  return { ok: true, delta: d, balance: acc.balance, name: acc.name };
+}
+
+/** 잔액 직접 맞추기: 실제 정산에 맞춰 잔액을 정확히 그 값으로 바꾼다 */
+export function bankAdjust(targetId, newBalance, memo = '') {
+  const nb = Math.round(Number(newBalance));
+  if (!Number.isFinite(nb) || nb < 0) return { ok: false, error: '잔액은 0 이상의 숫자로 입력해 주세요.' };
+  const acc = getAccount(targetId);
+  if (!acc) return { ok: false, error: '계정을 찾을 수 없어요.' };
+  const delta = nb - acc.balance;
+  acc.balance = nb;
+  pushTx(acc, { ts: Date.now(), delta, type: 'bank_adjust', memo: memo || '은행장 조정', peer: '은행', bal: acc.balance });
+  save();
+  return { ok: true, delta, balance: acc.balance, name: acc.name };
+}
+
+/** 새 판 초기화: 모든 가족의 잔액을 시작 금액으로 되돌린다 (기본 100,000) */
+export function bankReset(startAmount = START_BALANCE, memo = '새 판 초기화') {
+  const amt = Math.round(Number(startAmount));
+  if (!Number.isFinite(amt) || amt < 0) return { ok: false, error: '시작 금액은 0 이상의 숫자로 입력해 주세요.' };
+  const st = load();
+  const changed = [];
+  for (const acc of st.accounts) {
+    const delta = amt - acc.balance;
+    if (delta !== 0) {
+      acc.balance = amt;
+      pushTx(acc, { ts: Date.now(), delta, type: 'bank_reset', memo, peer: '은행', bal: acc.balance });
+      changed.push({ id: acc.id, name: acc.name, delta });
+    }
+  }
+  save();
+  return { ok: true, amount: amt, count: changed.length, changed };
+}
+
+/** 전체 은행 장부: 모든 가족 계정의 은행/송금/보너스 기록을 최신순으로 */
+export function bankLedger(limit = 60) {
+  const types = new Set([...BANK_TX_TYPES, 'send', 'receive', 'bonus', 'refill']);
+  const rows = [];
+  accounts().forEach((acc) => {
+    (acc.tx || []).forEach((t) => {
+      if (types.has(t.type)) rows.push({ ...t, accountId: acc.id, name: acc.name, emoji: acc.emoji });
+    });
+  });
+  rows.sort((a, b) => b.ts - a.ts);
+  return rows.slice(0, Math.max(1, limit));
+}
+
+/** 가족별 손익 정산표: 현재 잔액과 기본 100,000 대비 손익 */
+export function settlementSummary(baseline = START_BALANCE) {
+  const raw = Number(baseline);
+  const base = Number.isFinite(raw) ? Math.max(0, Math.round(raw)) : START_BALANCE;
+  const rows = accounts().map((a) => ({
+    id: a.id, name: a.name, emoji: a.emoji, balance: a.balance, base,
+    net: a.balance - base,
+  }));
+  const total = rows.reduce((s, r) => s + r.balance, 0);
+  const netTotal = rows.reduce((s, r) => s + r.net, 0);
+  return { baseline: base, rows, total, netTotal };
 }

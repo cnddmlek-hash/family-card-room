@@ -1,6 +1,6 @@
 // 섯다 (2장 섯다) — 화투 20장(1~10월×2장), 2~6인 베팅 게임
 import { shuffle, bindActs, esc, logHtml } from '../core.js';
-import { seotdaDeck20, getHwatu, hwatuSVG } from '../hwatu.js';
+import { seotdaDeck20, getHwatu, hwatuSVG, hwatuBackSVG } from '../hwatu.js';
 import { startRound, postBet, actBet, toCall, potOf, activeIds, canAct, nextActorFrom, isRoundOver, buildPots } from '../betting.js';
 
 // ---------- 족보 판정 (테스트용으로 export) ----------
@@ -350,7 +350,7 @@ export default {
       const others = view.players.filter((p) => p.id !== me).map((p) => {
         const folded = view.folded[p.id];
         const backs = folded ? '' : `<span class="hback">${''}</span>`;
-        return `<div class="opp-cards"><span class="opp-name">${esc(p.name)}</span>${folded ? '<span class="mini-tag warn">다이</span>' : `<span class="hcard hcard-mini back"><svg viewBox="0 0 120 200"><rect x="1.5" y="1.5" width="117" height="197" rx="14" fill="#FF9E8E" stroke="#F0796B" stroke-width="3"/><text x="60" y="115" text-anchor="middle" font-size="40">🃏</text></svg></span>`}</div>`;
+        return `<div class="opp-cards"><span class="opp-name">${esc(p.name)}</span>${folded ? '<span class="mini-tag warn">다이</span>' : `<span class="hcard hcard-mini back">${hwatuBackSVG()}</span>`}</div>`;
       }).join('');
       center = `
         <div class="pot-box"><div class="pot-label">판돈</div><div class="pot-amt">🪙 ${view.pot.toLocaleString()}</div>
