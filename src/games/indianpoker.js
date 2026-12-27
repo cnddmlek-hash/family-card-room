@@ -1,7 +1,7 @@
 // 인디언 포커 — 2~4인, 화투 20장(1~10월×2장) 한 장씩 이마에! 남의 패는 보이고 내 패는 안 보여요.
 import { shuffle, bindActs, esc, logHtml } from '../core.js';
 import { seotdaDeck20, getHwatu, hwatuSVG, hwatuBackSVG } from '../hwatu.js';
-import { startRound, actBet, toCall, potOf, activeIds, canAct, nextActorFrom, buildPots } from '../betting.js';
+import { startRound, actBet, toCall, potOf, activeIds, canAct, nextActorFrom, buildPots, betControlsHtml } from '../betting.js';
 
 export function judgeIndian(hands) {
   const pids = Object.keys(hands);
@@ -131,7 +131,10 @@ export default {
     let res;
     if (a.type === 'check') res = actBet(st, pid, { type: 'check' });
     else if (a.type === 'call') res = actBet(st, pid, need > 0 ? { type: 'call' } : { type: 'check' });
-    else if (a.type === 'raise') res = actBet(st, pid, { type: 'raise', amount: raiseAmount(st) });
+    else if (a.type === 'raise') {
+      const amt = Math.round(Number(a.amount) || 0);
+      res = actBet(st, pid, { type: 'raise', amount: amt > 0 ? amt : raiseAmount(st) });
+    }
     else if (a.type === 'allin') res = actBet(st, pid, { type: 'allin' });
     else if (a.type === 'fold') res = actBet(st, pid, { type: 'fold' });
     else return { ok: false, error: '알 수 없는 행동이에요.' };
@@ -250,15 +253,7 @@ export default {
       const canCheck = need === 0;
       const raisable = (view.stack[me] || 0) > need;
       bar = `<div class="action-note">💰 내 코인 ${(view.stack[me] || 0).toLocaleString()} · ${need > 0 ? `콜하려면 ${need.toLocaleString()}코인` : '체크하거나 베팅하세요!'}</div>
-        <div class="btn-row">
-          ${canCheck
-            ? `<button class="btn btn-ghost" data-act='${esc(JSON.stringify({ type: 'check' }))}'>체크</button>
-               <button class="btn btn-sage" ${raisable ? '' : 'disabled'} data-act='${esc(JSON.stringify({ type: 'raise' }))}'>베팅 +${view.raiseAmt.toLocaleString()}</button>`
-            : `<button class="btn btn-ghost" data-act='${esc(JSON.stringify({ type: 'fold' }))}'>다이</button>
-               <button class="btn btn-primary" data-act='${esc(JSON.stringify({ type: 'call' }))}'>콜 ${Math.min(need, view.stack[me] || 0).toLocaleString()}</button>
-               <button class="btn btn-sage" ${raisable ? '' : 'disabled'} data-act='${esc(JSON.stringify({ type: 'raise' }))}'>하프 +${view.raiseAmt.toLocaleString()}</button>`}
-          <button class="btn btn-peach" data-act='${esc(JSON.stringify({ type: 'allin' }))}'>올인 ${(view.stack[me] || 0).toLocaleString()}</button>
-        </div>`;
+        ${betControlsHtml(view, me, { foldLabel: '다이' })}`;
     } else {
       bar = `<div class="turn-line">⏳ ${esc(nameOf(view.actorId))} 님 베팅 차례…</div>`;
     }

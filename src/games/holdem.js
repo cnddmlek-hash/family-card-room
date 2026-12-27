@@ -1,7 +1,7 @@
 // 텍사스 홀덤 — 2~6인. 블라인드 · 프리플랍/플랍/턴/리버 베팅 · 7장 최고의 핸드 평가 · 사이드 팟 지원
 import { shuffle, bindActs, esc, logHtml } from '../core.js';
 import { deck52, getCard, cardName, pCard, cardBackSVG, SUITS, RANK_LABEL } from '../cards.js';
-import { startRound, postBet, actBet, toCall, potOf, activeIds, canAct, nextActorFrom, buildPots } from '../betting.js';
+import { startRound, postBet, actBet, toCall, potOf, activeIds, canAct, nextActorFrom, buildPots, betControlsHtml } from '../betting.js';
 
 // ---------- 7장 핸드 평가 (테스트용 export) ----------
 const CAT_NAMES = ['하이카드', '원페어', '투페어', '트리플', '스트레이트', '플러시', '풀하우스', '포카드', '스트레이트 플러시'];
@@ -230,13 +230,15 @@ export default {
     const unit = Number(opts.unit) || 100;
     const n = ids.length;
     const round = opts.round || 0;
+    const hasStart = Number.isInteger(opts.startSeat) && opts.startSeat >= 0 && opts.startSeat < n;
     const st = {
       phase: 'bet', players, ids, names: Object.fromEntries(players.map((p) => [p.id, p.name])),
       unit, sb: unit, bb: unit * 2,
       startBalances: Object.fromEntries(ids.map((id) => [id, balances[id] ?? 0])),
       stack: Object.fromEntries(ids.map((id) => [id, balances[id] ?? 0])),
       folded: {}, contrib: {}, rbet: {}, bet: null, cards: {}, board: [], deck: [],
-      btnIdx: round % n, street: 'preflop', showdown: null, log: [], result: null, round,
+      btnIdx: hasStart ? opts.startSeat : round % n, starterFromWinner: hasStart,
+      street: 'preflop', showdown: null, log: [], result: null, round,
     };
     st.deck = shuffle(deck52());
     st.cards = {};
@@ -246,7 +248,7 @@ export default {
     startRound(st, { actorIdx: firstActor, cur: 0, minRaise: st.bb });
     const sbAmt = postBet(st, ids[sbIdx], st.sb);
     const bbAmt = postBet(st, ids[bbIdx], st.bb);
-    st.log.push({ t: `♠️ 홀덤 시작! ${st.names[ids[st.btnIdx]]} 님이 버튼 · 블라인드 ${st.sb.toLocaleString()}/${st.bb.toLocaleString()}`, k: 'info' });
+    st.log.push({ t: `♠️ 홀덤 시작! ${st.names[ids[st.btnIdx]]} 님이 버튼(선)${st.starterFromWinner ? ' (전 판 승자)' : ''} · 블라인드 ${st.sb.toLocaleString()}/${st.bb.toLocaleString()}`, k: 'info' });
     st.log.push({ t: `스몰 ${st.names[ids[sbIdx]]} ${sbAmt.toLocaleString()} · 빅 ${st.names[ids[bbIdx]]} ${bbAmt.toLocaleString()}`, k: 'info' });
     for (const id of ids) if ((st.stack[id] || 0) <= 0 && !st.folded[id]) { st.folded[id] = true; st.log.push({ t: `${st.names[id]} 님은 코인이 없어 이번 핸드를 건너뜁니다.`, k: 'bad' }); }
     if (activeIds(st).length <= 1) return awardFold(st);
@@ -270,7 +272,10 @@ export default {
     const t = a.type;
     if (t === 'check') res = actBet(st, pid, { type: 'check' });
     else if (t === 'call') res = actBet(st, pid, need > 0 ? { type: 'call' } : { type: 'check' });
-    else if (t === 'raise' || t === 'bet') res = actBet(st, pid, { type: 'raise', amount: raiseBy(st, a.size || 'half') });
+    else if (t === 'raise' || t === 'bet') {
+      const amt = Math.round(Number(a.amount) || 0);
+      res = actBet(st, pid, { type: 'raise', amount: amt > 0 ? amt : raiseBy(st, a.size || 'half') });
+    }
     else if (t === 'allin') res = actBet(st, pid, { type: 'allin' });
     else if (t === 'fold') res = actBet(st, pid, { type: 'fold' });
     else return { ok: false, error: '알 수 없는 행동이에요.' };
@@ -389,15 +394,7 @@ export default {
       const stack = view.stack[me] || 0;
       const canRaise = stack > need;
       bar = `<div class="action-note">💰 내 코인 ${stack.toLocaleString()} · 팟 ${view.pot.toLocaleString()} · ${need > 0 ? `콜 ${need.toLocaleString()}코인` : '체크 가능!'} ${view.myEval ? `· 내 조합: <b>${esc(view.myEval.name)}</b>` : ''}</div>
-        <div class="btn-row">
-          ${need === 0
-            ? `<button class="btn btn-ghost" data-act='${esc(JSON.stringify({ type: 'check' }))}'>체크</button>`
-            : `<button class="btn btn-ghost" data-act='${esc(JSON.stringify({ type: 'fold' }))}'>폴드</button>
-               <button class="btn btn-primary" data-act='${esc(JSON.stringify({ type: 'call' }))}'>콜 ${Math.min(need, stack).toLocaleString()}</button>`}
-          <button class="btn btn-sage" ${canRaise ? '' : 'disabled'} data-act='${esc(JSON.stringify({ type: 'raise', size: 'half' }))}'>레이즈 +${view.halfRaise.toLocaleString()}</button>
-          <button class="btn btn-peach" data-act='${esc(JSON.stringify({ type: 'allin' }))}'>올인 ${stack.toLocaleString()}</button>
-          ${need === 0 ? '' : `<button class="btn btn-ghost" data-act='${esc(JSON.stringify({ type: 'fold' }))}'>폴드</button>`}
-        </div>`;
+        ${betControlsHtml(view, me, { foldLabel: '폴드' })}`;
     } else {
       bar = `<div class="turn-line">⏳ ${esc(nameOf(view.actorId))} 님 베팅 차례…</div>`;
     }

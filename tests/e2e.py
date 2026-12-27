@@ -19,9 +19,10 @@ BASE = f"http://127.0.0.1:{port}/index.html"
 
 results = []
 errors = []
+T0 = time.time()
 def check(name, cond, detail=''):
     results.append((name, bool(cond), detail))
-    print(('✅' if cond else '❌'), name, '' if cond else ('— ' + str(detail)))
+    print(('✅' if cond else '❌'), f"[{time.time()-T0:.0f}s]", name, '' if cond else ('— ' + str(detail)), flush=True)
 
 def balances(pg):
     return pg.evaluate("Object.fromEntries(window.__fcr.wallet.accounts().map(a => [a.handle, a.balance]))")
@@ -61,18 +62,58 @@ NEXT_MOVE_JS = r"""() => {
     if (cards.length) return ret(cards[0], '#game-root .cardbtn');
     return { kind: 'wait' };
   }
-  if (game === 'seotda' || game === 'indianpoker' || game === 'holdem') {
+  if (game === 'seotda' || game === 'indianpoker' || game === 'holdem' || game === 'sevenpoker') {
     const b = pickBtn(['다이', '폴드', '체크', '콜', '베팅', '레이즈']);
     if (b) return ret(b, '#game-root .btn-row button');
     return { kind: 'wait' };
   }
   if (game === 'onecard') {
+    const ocBtn = q('#game-root .oc-onecard-btn').filter(ok); if (ocBtn.length) return ret(ocBtn[0], '#game-root .oc-onecard-btn');
     const suit = q('#game-root .btn-suit').filter(ok); if (suit.length) return ret(suit[0], '#game-root .btn-suit');
     const able = btnList.filter(ok);
-    const decl = able.find(b => b.textContent.includes('원카드! 외치기')); if (decl) return ret(decl, '#game-root .btn-row button');
-    const cat = able.find(b => b.textContent.includes('잡기')); if (cat) return ret(cat, '#game-root .btn-row button');
     const cards = q('#game-root .cardbtn.playable').filter(ok); if (cards.length) return ret(cards[0], '#game-root .cardbtn');
     const draw = able.find(b => b.textContent.includes('뽑기')); if (draw) return ret(draw, '#game-root .btn-row button');
+    return { kind: 'wait' };
+  }
+  if (game === 'hula') {
+    const v = s.view;
+    if (v.phase === 'draw') {
+      const able = btnList.filter(ok);
+      const deckB = able.find(b => b.textContent.includes('덱에서 뽑기')) || able.find(b => b.textContent.includes('가져오기'));
+      if (deckB) return ret(deckB, '#game-root .btn-row button');
+      return { kind: 'wait' };
+    }
+    if (v.phase === 'action') {
+      const able = btnList.filter(ok);
+      const meldB = able.find(b => b.textContent.includes('멜드'));
+      if (meldB) return ret(meldB, '#game-root .btn-row button');
+      const sel = q('#game-root .hu-handcard.sel');
+      if (sel.length >= 2) return ret(sel[0], '#game-root .hu-handcard');
+      const stopB = able.find(b => b.textContent.includes('스톱'));
+      if (stopB) return ret(stopB, '#game-root .btn-row button');
+      if (sel.length === 1) {
+        const attachB = able.find(b => b.textContent.includes('붙이기'));
+        if (attachB) return ret(attachB, '#game-root .btn-row button');
+        const discB = able.find(b => b.textContent.includes('버리기'));
+        if (discB) return ret(discB, '#game-root .btn-row button');
+      }
+      const cards = q('#game-root .hu-handcard').filter(ok);
+      if (cards.length) return ret(cards[0], '#game-root .hu-handcard');
+      return { kind: 'wait' };
+    }
+    return { kind: 'wait' };
+  }
+  if (game === 'omok') {
+    const cells = q('#game-root .ok-cell').filter(ok);
+    if (cells.length) {
+      const pick = cells.find(c => c.getAttribute('aria-label') === '8행 8열') || cells[Math.floor(cells.length / 2)];
+      return ret(pick, '#game-root .ok-cell');
+    }
+    return { kind: 'wait' };
+  }
+  if (game === 'ataxx') {
+    const cells = q('#game-root .ax-cell.dest').filter(ok);
+    if (cells.length) return ret(cells[0], '#game-root .ax-cell.dest');
     return { kind: 'wait' };
   }
   if (game === 'oldmaid') {
@@ -116,7 +157,7 @@ def play_until_done(pg, name, shot=None, shot_after_steps=0, max_steps=1600):
         if mv['kind'] == 'nth':
             loc = pg.locator(mv['css']).nth(mv['i'])
             try:
-                loc.click(timeout=2000)
+                loc.click(timeout=2000, force=True)
             except Exception as e:
                 pg.wait_for_timeout(200)
                 steps += 1
@@ -130,13 +171,15 @@ def play_until_done(pg, name, shot=None, shot_after_steps=0, max_steps=1600):
                 pg.wait_for_timeout(120)
                 pg.screenshot(path=os.path.join(OUT, shot))
                 shot_taken = True
-        pg.wait_for_timeout(50)
+        if mv['kind'] != 'nth':
+            pg.wait_for_timeout(40)
     else:
         dbg = pg.evaluate("() => { const s = window.__fcr.S.session; const v = s && s.view; const st = s && s.state; return JSON.stringify({ phase: v && v.phase, actor: v && v.actorId, viewer: s && s.viewerId, unveiled: s && s.unveiledId, curt: !!document.querySelector('.curtain'), st: st ? { curIdx: st.curIdx, dir: st.dir, nextIdx: st.nextIdx, pa: st.pendingAttack, hands: st.ids.map(i=>st.hands[i].length), suitBy: st.suitBy, declarer: st.declarer, top: st.discard[st.discard.length-1], actorHand: st.hands[oc_actor(st)] || null, discard: st.discard.slice(-3), deck: st.deck.length } : null, log: st ? st.log.slice(-8).map(l=>l.t) : null }); }".replace('oc_actor(st)', '(window.__fcr.S.session.game.actorId(st))'))
         print('STUCK:', name, dbg)
         pg.screenshot(path=os.path.join(OUT, 'stuck.png'))
         raise RuntimeError(f"{name}: {max_steps}스텝 안에 끝나지 않음")
     wait_idle(pg, 350)
+    print(f"    · {name}: {steps}스텝 {time.time()-T0:.0f}s", flush=True)
     result = pg.evaluate("""() => {
       const s = window.__fcr.S.session; const v = s && s.view;
       return { phase: v && v.phase, result: v && v.result, title: document.querySelector('.result-title')?.textContent || null };
@@ -177,7 +220,11 @@ with sync_playwright() as p:
     check("아빠 계정 생성(기본 100,000코인)", balances(pg).get('아빠') == 100000, balances(pg))
     check("로비에 아빠 자리 표시", pg.locator('.seat-row').count() == 1 and '아빠' in pg.locator('#room-panel').inner_text())
     check("상단바 효과음 토글(🔊) 표시", pg.locator('[data-top="sound"]').count() == 1)
+    check("로비: 13가지 게임 카드(정원 20명 · /20명 표시)", pg.locator('.game-card').count() == 13 and '13가지' in pg.locator('#screen').inner_text() and '1/20명' in pg.locator('#room-panel').inner_text(), pg.locator('.game-card').count())
+    check("새 게임 4종(훌라·세븐포커·오목·세균전) 카드 + NEW 배지", all(pg.locator(f'.game-card[data-game="{gid}"]').count() == 1 for gid in ['hula','sevenpoker','omok','ataxx']) and pg.locator('.game-card .gc-new').count() >= 4)
     no_overflow(pg, '로비(모바일)')
+    pg.locator('.games-grid').scroll_into_view_if_needed(); pg.wait_for_timeout(200)
+    pg.screenshot(path=os.path.join(OUT, 'v4-lobby.png'))
     pg.screenshot(path=os.path.join(OUT, 'lobby-mobile-1seat.png'))
 
     # ---------- 2. 지갑에서 엄마 아이디 추가 + 앉히기 ----------
@@ -311,11 +358,93 @@ with sync_playwright() as p:
     for gid, shot, at in [('oldmaid', None, 0), ('blackjack', 'blackjack-board.png', 8), ('highlow', 'highlow-board.png', 4), ('holdem', 'holdem-board.png', 4), ('indianpoker', 'indianpoker-board.png', 4)]:
         open_start(pg, gid, pin='1234')
         pg.wait_for_timeout(250)
+        if gid == 'holdem':
+            pg.evaluate("document.querySelector('#game-root [data-pokerguide]').click()"); pg.wait_for_timeout(300)
+            pgd = pg.evaluate("""() => { const m = document.querySelector('.poker-guide-modal'); if (!m) return null; return { rows: m.querySelectorAll('.pg-row').length, txt: m.innerText, cards: m.querySelectorAll('.pcard').length, title: m.querySelector('.modal-title')?.textContent || '' }; }""")
+            check("포커 족보 모달(홀덤): 10단계(로열 스트레이트 플러시 ~ 하이카드) + 미니 카드 예시 + 쉬운 설명", bool(pgd) and pgd['rows'] == 10 and pgd['cards'] >= 50 and all(k in pgd['txt'] for k in ['로열 스트레이트 플러시','스트레이트 플러시','포카드','풀하우스','플러시','스트레이트','트리플','투페어','원페어','하이카드']), pgd and {'rows': pgd['rows'], 'cards': pgd['cards']})
+            pg.screenshot(path=os.path.join(OUT, 'v4-poker-guide.png'))
+            pg.locator('.poker-guide-modal [data-close]').click(); pg.wait_for_timeout(200)
         res, steps = play_until_done(pg, gid, shot=shot, shot_after_steps=at)
         check(f"{gid} 완주 + 결과 표시", res['phase'] == 'done' and res['result'] is not None, res)
         no_overflow(pg, f'{gid} 화면(모바일)')
         pg.locator('.result-modal [data-res="lobby"]').click()
         pg.wait_for_timeout(300)
+
+    # ---------- 7-3. 새 게임 4종 (훌라·세븐포커·오목·세균전) UI 완주 + v4 스크린샷 ----------
+    for gid, shot, at in [('hula', 'v4-hula.png', 5), ('sevenpoker', 'v4-sevenpoker.png', 4), ('omok', 'v4-omok.png', 6), ('ataxx', 'v4-ataxx.png', 5)]:
+        open_start(pg, gid, pin='1234')
+        pg.wait_for_timeout(250)
+        if gid == 'sevenpoker':
+            pg.evaluate("document.querySelector('#game-root [data-pokerguide]').click()"); pg.wait_for_timeout(300)
+            pgd = pg.evaluate("""() => { const m = document.querySelector('.poker-guide-modal'); if (!m) return null; return { rows: m.querySelectorAll('.pg-row').length, txt: m.innerText, cards: m.querySelectorAll('.pcard').length, title: m.querySelector('.modal-title')?.textContent || '' }; }""")
+            check("포커 족보 모달(세븐포커): 10단계(로열 스트레이트 플러시 ~ 하이카드) + 미니 카드 예시 + 쉬운 설명", bool(pgd) and pgd['rows'] == 10 and pgd['cards'] >= 50 and all(k in pgd['txt'] for k in ['로열 스트레이트 플러시','스트레이트 플러시','포카드','풀하우스','플러시','스트레이트','트리플','투페어','원페어','하이카드']), pgd and {'rows': pgd['rows'], 'cards': pgd['cards']})
+            pg.screenshot(path=os.path.join(OUT, 'v4-poker-guide.png'))
+            pg.locator('.poker-guide-modal [data-close]').click(); pg.wait_for_timeout(200)
+        res, steps = play_until_done(pg, gid, shot=shot, shot_after_steps=at)
+        check(f"{gid} 완주 + 결과 표시", res['phase'] == 'done' and res['result'] is not None, res)
+        no_overflow(pg, f'{gid} 화면(모바일)')
+        # 결과 화면에서도 게임 로그가 맨 아래(최신)에 붙어 있는지
+        lg = pg.evaluate("""() => [...document.querySelectorAll('.gamelog')].map(el => ({ atBottom: el.scrollTop + el.clientHeight >= el.scrollHeight - 2, over: el.scrollHeight > el.clientHeight + 1 }))""")
+        check(f"{gid}: 게임 로그 자동 스크롤(최신 메시지가 보임)", (not lg) or all(x['atBottom'] for x in lg), lg)
+        pg.locator('.result-modal [data-res="lobby"]').click()
+        pg.wait_for_timeout(300)
+
+    # ---------- 7-4. 고스톱 v4 비상·국진·국방색 매트·먹은 패 크게 보기·로그 자동 스크롤 ----------
+    open_start(pg, 'gostop', pin='1234')
+    pg.wait_for_timeout(300)
+    if pg.locator('.result-modal').count():
+        pg.locator('.result-modal [data-res="lobby"]').click(); pg.wait_for_timeout(300)
+        open_start(pg, 'gostop', pin='1234'); pg.wait_for_timeout(300)
+    # 상태를 직접 배치해 비상(홍단·청단·초단·고도리)과 국진 버튼이 보이는 화면을 만든다
+    setup = pg.evaluate("""() => {
+      const F = window.__fcr; const s = F.S.session; const st = s.state;
+      const ps = st.players; const me = ps.find(p => p.name === '아빠') || ps[0];
+      const opp = ps.find(p => p.id !== me.id);
+      const bot = ps.find(p => p.id !== me.id && p.id !== opp.id);
+      st.taken[me.id] = ['1-1', '2-1', '9-0', '1-0', '3-0', '1-2', '2-2'];
+      st.taken[opp.id] = ['6-1', '9-1', '4-1', '7-1', '4-2', '5-2'];
+      if (bot) st.taken[bot.id] = ['2-0', '8-1', '11-1', '11-2', '12-2'];
+      st.gukjinSwitched[me.id] = false; st.gukjinMode[me.id] = 'yeol';
+      st.phase = 'play'; st.goStop = null; st.pick = null; st.banner = null; st.bisangFlash = []; st.bisangSeen = {};
+      st.turnIdx = st.ids.indexOf(me.id);
+      s.unveiledId = me.id; s.curtainDelayDone = false; s.botThinking = null; clearTimeout(s.pauseTimer); clearTimeout(s.botTimer);
+      F.S.curtain = false; F.localSync();
+      return { me: me.id, hasOpp: !!opp, hasBot: !!bot };
+    }""")
+    pg.wait_for_timeout(350)
+    v4 = pg.evaluate("""() => {
+      const root = document.querySelector('#game-root');
+      return { badges: [...root.querySelectorAll('.gs-bisang-badge')].map(x => x.textContent.trim()),
+        gukjinBtn: !!root.querySelector('.gs-gukjin-btn'), gukjinTxt: root.querySelector('.gs-gukjin-btn')?.textContent || '',
+        pileBtns: root.querySelectorAll('.gs-pile-btn').length, hints: [...root.querySelectorAll('.gs-inspect-hint')].map(x => x.textContent.trim()),
+        bg: getComputedStyle(root.querySelector('.gs-board')).backgroundColor,
+        bgImg: getComputedStyle(root.querySelector('.gs-board')).backgroundImage.slice(0, 40) };
+    }""")
+    check("고스톱 v4: 비상 배지(홍단·청단·초단·고도리)가 먹은 패 헤더에 표시", len(v4['badges']) >= 4 and any('홍단비상' in b for b in v4['badges']) and any('청단비상' in b for b in v4['badges']) and any('고도리비상' in b for b in v4['badges']), v4['badges'])
+    check("고스톱 v4: 9월 국진 1회 변경 버튼 표시", v4['gukjinBtn'] and '쌍피' in v4['gukjinTxt'] and '1회 변경' in v4['gukjinTxt'], v4['gukjinTxt'])
+    check("고스톱 v4: 국방색 매트(짙은 올리브 그린 + 직물 패턴) 배경", v4['bg'] == 'rgb(54, 71, 47)' and 'repeating-linear-gradient' in v4['bgImg'], v4)
+    check("고스톱 v4: 먹은 패 버튼(🔍 보기) 표시", v4['pileBtns'] >= 2 and all('보기' in h for h in v4['hints']), v4['hints'])
+    no_overflow(pg, '고스톱 v4 화면(모바일)')
+    pg.screenshot(path=os.path.join(OUT, 'v4-gostop-bisang.png'))
+    # 게임 로그 자동 스크롤(고스톱)
+    lg = pg.evaluate("""() => [...document.querySelectorAll('#game-root .gamelog')].map(el => ({ atBottom: el.scrollTop + el.clientHeight >= el.scrollHeight - 2, over: el.scrollHeight > el.clientHeight + 1, st: el.scrollTop, sh: el.scrollHeight, ch: el.clientHeight }))""")
+    check("고스톱: 게임 로그가 최신 메시지(맨 아래)로 자동 스크롤", (not lg) or all((x['atBottom'] or not x['over']) for x in lg), lg)
+    # 상대 먹은 패 누르면 크게 보기 모달
+    pg.locator('#game-root .gs-opp .gs-pile-btn').first.click()
+    pg.wait_for_timeout(350)
+    insp = pg.evaluate("""() => { const m = document.querySelector('.gs-inspect-modal'); if (!m) return null;
+      return { title: m.querySelector('.modal-title')?.textContent || '', txt: m.innerText, cards: m.querySelectorAll('.gs-inspect-card').length, groups: m.querySelectorAll('.gs-inspect-group').length, bisang: m.querySelectorAll('.gs-bisang-badge').length }; }""")
+    check("고스톱 v4: 상대 먹은 패 누르면 크게 보기 모달 — 광·열끗·띠·피로 묶어 크게 + 비상 표시", bool(insp) and insp['groups'] == 4 and insp['cards'] >= 5 and all(k in insp['txt'] for k in ['광', '열끗', '띠', '피']) and insp['bisang'] >= 1, insp and {k: insp[k] for k in ['title','cards','groups','bisang']})
+    pg.screenshot(path=os.path.join(OUT, 'v4-gostop-inspect.png'))
+    pg.locator('.gs-inspect-modal [data-close]').click()
+    pg.wait_for_timeout(250)
+    # 국진 1회 변경 버튼 실제 동작 → 변경 완료 표시
+    pg.locator('#game-root .gs-gukjin-btn').click()
+    pg.wait_for_timeout(300)
+    gj = pg.evaluate("""() => { const root = document.querySelector('#game-root'); return { done: root.querySelector('.gs-gukjin-done')?.textContent || '', btn: !!root.querySelector('.gs-gukjin-btn') }; }""")
+    check("고스톱 v4: 국진 버튼 누르면 쌍피로 변경되고 '변경 완료'로 잠금", ('쌍피' in gj['done']) and ('변경 완료' in gj['done']) and not gj['btn'], gj)
+    pg.evaluate("() => { const F = window.__fcr; F.backToLobby(); }")
+    pg.wait_for_timeout(350)
 
     # ---------- 8. 지갑 최종 확인(잔액·내역) ----------
     pg.locator('[data-lobby="wallet"]').click()
@@ -357,7 +486,9 @@ with sync_playwright() as p:
     pg2.locator('[data-af="skip"]').click()
     pg2.wait_for_timeout(500)
     no_overflow(pg2, '로비(데스크톱 1280×800)')
+    check("데스크톱 로비: 13게임 카드", pg2.locator('.game-card').count() == 13)
     pg2.screenshot(path=os.path.join(OUT, 'lobby-desktop.png'))
+    pg2.screenshot(path=os.path.join(OUT, 'v4-lobby-desktop.png'), full_page=True)
     # 데스크톱에서 짝맞추기 한 판 + 보드 스크린샷
     pg2.locator('[data-lobby="bot-add"]').click(); pg2.wait_for_timeout(200)
     pg2.locator('[data-lobby="bot-add"]').click(); pg2.wait_for_timeout(200)
@@ -369,7 +500,7 @@ with sync_playwright() as p:
     while st < 200:
         mv = pg2.evaluate(NEXT_MOVE_JS)
         if mv['kind'] == 'result': break
-        if mv['kind'] == 'nth': pg2.locator(mv['css']).nth(mv['i']).click(timeout=2000)
+        if mv['kind'] == 'nth': pg2.locator(mv['css']).nth(mv['i']).click(timeout=2000, force=True)
         else: pg2.wait_for_timeout(150)
         st += 1
         if st == 3 and not pg2.locator('.curtain').count() and not pg2.locator('.result-modal').count():

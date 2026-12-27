@@ -1,6 +1,6 @@
 // 가족 카드방 서비스워커 — 오프라인에서도 한 기기 모드가 돌아가도록 앱 셸을 캐시합니다.
 // 네트워크 우선(최신 코드 유지) → 실패 시 캐시 사용.
-const VERSION = 'fcr-v3';
+const VERSION = 'fcr-v4';
 const ASSETS = [
   './', './index.html', './styles.css', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
@@ -9,6 +9,7 @@ const ASSETS = [
   './src/games/index.js', './src/games/gostop.js', './src/games/seotda.js', './src/games/onecard.js',
   './src/games/oldmaid.js', './src/games/blackjack.js', './src/games/highlow.js', './src/games/holdem.js',
   './src/games/indianpoker.js', './src/games/memory.js',
+  './src/games/hula.js', './src/games/sevenpoker.js', './src/games/omok.js', './src/games/ataxx.js',
   // 전통 화투패 48장 + 보너스 쌍피 3장 (assets/hwatu)
   './assets/hwatu/b-0.svg', './assets/hwatu/b-1.svg', './assets/hwatu/b-2.svg', './assets/hwatu/m01-gwang.svg', './assets/hwatu/m01-pi1.svg',
   './assets/hwatu/m01-pi2.svg', './assets/hwatu/m01-tti.svg', './assets/hwatu/m02-pi1.svg', './assets/hwatu/m02-pi2.svg', './assets/hwatu/m02-tti.svg',

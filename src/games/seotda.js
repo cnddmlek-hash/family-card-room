@@ -1,7 +1,7 @@
 // 섯다 (2장 섯다) — 화투 20장(1~10월×2장), 2~6인 베팅 게임
 import { shuffle, bindActs, esc, logHtml } from '../core.js';
 import { seotdaDeck20, getHwatu, hwatuSVG, hwatuBackSVG } from '../hwatu.js';
-import { startRound, postBet, actBet, toCall, potOf, activeIds, canAct, nextActorFrom, isRoundOver, buildPots } from '../betting.js';
+import { startRound, postBet, actBet, toCall, potOf, activeIds, canAct, nextActorFrom, isRoundOver, buildPots, betControlsHtml } from '../betting.js';
 
 // ---------- 족보 판정 (테스트용으로 export) ----------
 const MIDDLE = [
@@ -123,6 +123,7 @@ function finishFoldOrShowdown(st) {
     const w = cont[0];
     const pot = potOf(st);
     if (w) st.stack[w] += pot;
+    else for (const id of st.ids) st.stack[id] = (st.stack[id] || 0) + (st.contrib[id] || 0);   // 모두 코인 소진(앤티로 0) → 판돈 그대로 돌려주고 무승부 (제로섬 유지)
     st.showdown = { rows: st.ids.map((id) => makeRow(st, id, null, st.folded[id])), winners: w ? [w] : [], pots: [{ amount: pot, winners: w ? [w] : [] }], foldWin: true };
     return settle(st, w ? [w] : []);
   }
@@ -146,7 +147,7 @@ function doShowdown(st) {
     st.log.push({ t: `🔄 ${j.reason} 승부가 무효! 판돈을 돌려받고 다시 칩니다. (${st.rematchCount}번째 재경기)`, k: 'bonus' });
     st.dealerIdx = (st.dealerIdx + 1) % st.ids.length;
     deal(st);
-    return;
+    return { ok: true };   // ★ 재경기(구사·멍텅구리 구사) 뒤에도 반드시 성공 결과를 돌려준다 (예전엔 undefined → 봇 '행동 못 찾음' → 판 팅김)
   }
   // 사이드 팟까지 고려해 팟별 승자 결정
   const pots = buildPots(st.ids, st.contrib, st.folded);
@@ -212,7 +213,7 @@ export default {
   minPlayers: 2, maxPlayers: 6, solo: false, betting: true,
   options: [{
     key: 'unit', label: '판돈 단위', def: 100,
-    choices: [{ v: 100, label: '100코인' }, { v: 500, label: '500코인' }, { v: 1000, label: '1,000코인' }],
+    choices: [{ v: 100, label: '100코인' }, { v: 500, label: '500코인' }, { v: 1000, label: '1,000코인' }, { v: 5000, label: '5,000코인' }, { v: 10000, label: '10,000코인' }],
   }],
   rules: [
     '각자 화투 2장을 받고 판돈을 냅니다. 자기 패만 볼 수 있어요.',
@@ -224,16 +225,20 @@ export default {
 
   create(players, opts = {}) {
     const ids = players.map((p) => p.id);
+    const n = ids.length;
     const balances = opts.balances || {};
+    const hasStart = Number.isInteger(opts.startSeat) && opts.startSeat >= 0 && opts.startSeat < n;
+    const dealerIdx = hasStart ? opts.startSeat : 0;
     const st = {
       phase: 'bet', players, ids, names: Object.fromEntries(players.map((p) => [p.id, p.name])),
       unit: Number(opts.unit) || 100,
       startBalances: Object.fromEntries(ids.map((id) => [id, balances[id] ?? 0])),
       stack: Object.fromEntries(ids.map((id) => [id, balances[id] ?? 0])),
-      folded: {}, contrib: {}, rbet: {}, bet: null, cards: {}, dealerIdx: 0,
+      folded: {}, contrib: {}, rbet: {}, bet: null, cards: {}, dealerIdx,
+      starterId: ids[dealerIdx], starterFromWinner: hasStart,
       rematchCount: 0, showdown: null, log: [], result: null, round: opts.round || 0,
     };
-    st.log.push({ t: `🀄 섯다 시작! 판돈 단위 ${st.unit.toLocaleString()}코인`, k: 'info' });
+    st.log.push({ t: `🀄 섯다 시작! 판돈 단위 ${st.unit.toLocaleString()}코인 · 선: ${st.names[ids[dealerIdx]]}${hasStart ? ' (전 판 승자)' : ''}`, k: 'info' });
     deal(st);
     return st;
   },
@@ -251,7 +256,10 @@ export default {
     let res;
     if (a.type === 'check') res = actBet(st, pid, { type: 'check' });
     else if (a.type === 'call') res = actBet(st, pid, need > 0 ? { type: 'call' } : { type: 'check' });
-    else if (a.type === 'raise') res = actBet(st, pid, { type: 'raise', amount: raiseAmount(st) });
+    else if (a.type === 'raise') {
+      const amt = Math.round(Number(a.amount) || 0);
+      res = actBet(st, pid, { type: 'raise', amount: amt > 0 ? amt : raiseAmount(st) });
+    }
     else if (a.type === 'allin') res = actBet(st, pid, { type: 'allin' });
     else if (a.type === 'fold') res = actBet(st, pid, { type: 'fold' });
     else return { ok: false, error: '알 수 없는 행동이에요.' };
@@ -268,7 +276,9 @@ export default {
   bot(st) {
     if (st.phase !== 'bet' || !st.bet) return null;
     const pid = st.ids[st.bet.actorIdx];
+    if (!pid) return null;
     const hand = st.cards[pid];
+    if (!hand || hand.length < 2) return { type: 'fold' };   // 방어: 패가 없으면 일단 다이(합법)
     const e = evalSeotda(hand);
     const need = toCall(st, pid);
     const stack = st.stack[pid] || 0;
@@ -281,12 +291,14 @@ export default {
     else { const k = e.base - 500; tier = k >= 8 ? 4 : k >= 6 ? 2 : k >= 3 ? 1 : 0; }
     const r = Math.random();
     if (need === 0) {
+      if (stack <= 0) return { type: 'check' };   // 체크밖에 할 수 없는 상태
       if (tier >= 5) return { type: 'raise' };
       if (tier === 4) return r < 0.75 ? { type: 'raise' } : { type: 'check' };
       if (tier === 3) return r < 0.45 ? { type: 'raise' } : { type: 'check' };
       if (tier === 2) return r < 0.2 ? { type: 'raise' } : { type: 'check' };
       return { type: 'check' };
     }
+    if (stack <= 0) return { type: 'fold' };    // 콜할 돈도 없으면 다이
     if (stack <= need) { // 콜하려면 스택 전부
       if (tier >= 4) return { type: 'allin' };
       if (tier === 3) return r < 0.6 ? { type: 'allin' } : { type: 'fold' };
@@ -369,15 +381,7 @@ export default {
       const canCheck = need === 0;
       const raisable = (view.stack[me] || 0) > need;
       bar = `<div class="action-note">💰 내 코인 ${(view.stack[me] || 0).toLocaleString()} · ${need > 0 ? `콜하려면 ${need.toLocaleString()}코인` : '체크하거나 베팅하세요!'}</div>
-        <div class="btn-row">
-          ${canCheck
-            ? `<button class="btn btn-ghost" data-act='${esc(JSON.stringify({ type: 'check' }))}'>체크</button>
-               <button class="btn btn-sage" ${raisable ? '' : 'disabled'} data-act='${esc(JSON.stringify({ type: 'raise' }))}'>베팅 +${view.raiseAmt.toLocaleString()}</button>`
-            : `<button class="btn btn-ghost" data-act='${esc(JSON.stringify({ type: 'fold' }))}'>다이</button>
-               <button class="btn btn-primary" data-act='${esc(JSON.stringify({ type: 'call' }))}'>콜 ${Math.min(need, view.stack[me] || 0).toLocaleString()}</button>
-               <button class="btn btn-sage" ${raisable ? '' : 'disabled'} data-act='${esc(JSON.stringify({ type: 'raise' }))}'>하프 +${view.raiseAmt.toLocaleString()}</button>`}
-          <button class="btn btn-peach" data-act='${esc(JSON.stringify({ type: 'allin' }))}'>올인 ${(view.stack[me] || 0).toLocaleString()}</button>
-        </div>`;
+        ${betControlsHtml(view, me, { foldLabel: '다이' })}`;
     } else {
       bar = `<div class="turn-line">⏳ ${esc(nameOf(view.actorId))} 님 베팅 차례…</div>`;
     }

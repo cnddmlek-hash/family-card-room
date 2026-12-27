@@ -12,6 +12,7 @@ export const GOSTOP_DEFAULTS = {
   ppeok2: 2000,       // 2뻑: 상대 1인당
   ppeok3: 3000,       // 3뻑: 상대 1인당 (게임 끝)
   president: 10000,   // 대통령(4장): 상대 1인당 (게임 끝)
+  spectatorFee: 1000, // 광팔기(4인 이상 관전자) 구경료: 관전자 → 승자
 };
 
 function intOpt(v, def, min = 0, max = 100000000) {
@@ -22,12 +23,14 @@ function intOpt(v, def, min = 0, max = 100000000) {
 }
 
 // ---------- 족보 점수 계산 (테스트용 export) ----------
-export function scoreHwatu(cardIds) {
+export function scoreHwatu(cardIds, gukjinMode = 'yeol') {
   const cards = cardIds.map(getHwatu);
+  const gukjinPi = gukjinMode === 'ssangpi';
   let gwang = 0, gwangBi = false, yeol = 0, godori = { 2: false, 4: false, 8: false };
   let ttiCount = 0, hong = 0, cheong = 0, cho = 0, pi = 0, piCards = 0, ssangpi = 0, bonus = 0;
   for (const c of cards) {
     if (!c) continue;
+    if (c.id === '9-0' && gukjinPi) { pi += 2; piCards++; ssangpi++; continue; } // 9월 국진 → 쌍피(2피)로 계산
     if (c.kind === 'gwang') { gwang++; if (c.m === 12) gwangBi = true; }
     else if (c.kind === 'yeol') { yeol++; if ([2, 4, 8].includes(c.m)) godori[c.m] = true; }
     else if (c.kind === 'tti') { ttiCount++; if (c.sub === 'hong') hong++; else if (c.sub === 'cheong') cheong++; else if (c.sub === 'cho') cho++; }
@@ -59,6 +62,7 @@ export function scoreHwatu(cardIds) {
   return {
     total, parts, gwang, gwangBi, gwangPts, yeol, yeolPts, godori: hasGodori,
     ttiCount, ttiPts, hong, cheong, cho, pi, piCards, ssangpi, bonus, piPts,
+    gukjinMode: gukjinPi ? 'ssangpi' : 'yeol', gukjinAsPi: gukjinPi,
   };
 }
 
@@ -74,9 +78,9 @@ function sfxReset(st) {
   st.sfx = { seq, ev: [] };
   return st.sfx;
 }
-function sfxPush(st, name, delay = 0) {
+function sfxPush(st, name, delay = 0, param) {
   if (!st.sfx) st.sfx = { seq: 0, ev: [] };
-  st.sfx.ev.push([name, delay]);
+  st.sfx.ev.push(param === undefined ? [name, delay] : [name, delay, param]);
 }
 
 // 상대에게서 일반 피 1장씩 뺏어오기
@@ -96,6 +100,110 @@ function stealPi(st, pid, count, events, label) {
   if (got > 0) events.push(`${label} 상대 피 ${got}장 뺏어오기!`);
   else events.push(`${label} (뺏어올 피가 없어요)`);
   return got;
+}
+
+// ---------- 비상 알림: 먹은 패 + 상대가 먹어 '죽은' 패를 보고 동적으로 계산 ----------
+const DANDANG = {
+  cheong: { label: '청단비상', cards: ['6-1', '9-1', '10-1'] },   // 6월·9월·10월 청단
+  hong: { label: '홍단비상', cards: ['1-1', '2-1', '3-1'] },      // 1월·2월·3월 홍단
+  cho: { label: '초단비상', cards: ['4-1', '5-1', '7-1'] },       // 4월·5월·7월 초단
+  godori: { label: '고도리비상', cards: ['2-0', '4-0', '8-1'] },  // 2월 꾀꼬리·4월 두견새·8월 기러기
+};
+const GWANG_IDS = ['1-0', '3-0', '8-0', '11-0', '12-0'];
+
+export function bisangOf(capturedIds, deadIds = []) {
+  const own = new Set(capturedIds || []);
+  const dead = new Set(deadIds || []);
+  const out = [];
+  for (const k in DANDANG) {
+    const need = DANDANG[k].cards;
+    const got = need.filter((c) => own.has(c));
+    if (got.length === 2) {
+      const third = need.find((c) => !own.has(c));
+      if (third && !dead.has(third)) out.push(DANDANG[k].label);
+    }
+  }
+  const g = GWANG_IDS.filter((c) => own.has(c)).length;
+  if (g >= 2 && g < 5) {
+    const aliveG = GWANG_IDS.filter((c) => !own.has(c) && !dead.has(c)).length;
+    if (aliveG >= 1) out.push('광비상');
+  }
+  return out;
+}
+
+function computeBisang(st) {
+  const res = {};
+  for (const id of st.ids) {
+    const dead = [];
+    for (const o of st.ids) if (o !== id) dead.push(...st.taken[o]);
+    res[id] = bisangOf(st.taken[id], dead);
+  }
+  return res;
+}
+
+// 비상 상태를 갱신하고, 새로 생긴 비상만 flash + 사이렌/외침 + 큰 배너로 알린다
+const BISANG_SHOUT = { '청단비상': '청단 비상!', '홍단비상': '홍단 비상!', '초단비상': '초단 비상!', '고도리비상': '고도리 비상!', '광비상': '광 비상!' };
+function updateBisang(st) {
+  const now = computeBisang(st);
+  st.bisang = now;
+  if (!st.bisangSeen) st.bisangSeen = {};
+  const fresh = [];
+  for (const id of st.ids) {
+    const seen = st.bisangSeen[id] || (st.bisangSeen[id] = {});
+    for (const label of now[id] || []) if (!seen[label]) { seen[label] = true; fresh.push({ pid: id, label }); }
+  }
+  st.bisangFlash = fresh;
+  if (fresh.length) {
+    sfxPush(st, 'bisang', 320);
+    fresh.forEach((f, i) => sfxPush(st, 'say', 420 + i * 780, BISANG_SHOUT[f.label] || `${f.label}!`));
+    const f0 = fresh[0];
+    st.banner = { kind: 'bisang', pid: f0.pid, label: f0.label, text: `🚨 ${st.names[f0.pid]}님 ${f0.label}!!` };
+  }
+  return fresh;
+}
+
+// 보너스 패(쌍피) 획득 → 다른 모든 참가자에게서 피 1장씩 뺏어오기
+// (일반 피 1장 먼저, 없으면 non-bonus 쌍피 1장, 그것도 없으면 건너뛴다. 보너스 패는 뺏지 않는다)
+export function stealPiFromAll(st, pid, events, label, quietEmpty = false) {
+  const stolen = [];
+  for (const o of st.ids) {
+    if (o === pid) continue;
+    const tk = st.taken[o];
+    let idx = tk.findIndex((c) => getHwatu(c).kind === 'pi');
+    if (idx < 0) idx = tk.findIndex((c) => getHwatu(c).kind === 'ssangpi');
+    if (idx < 0) continue;
+    const c = tk.splice(idx, 1)[0];
+    st.taken[pid].push(c);
+    stolen.push({ from: o, card: c });
+  }
+  if (stolen.length) {
+    events.push(`${label} 다른 참가자(${stolen.map((x) => st.names[x.from]).join('·')})에게서 피 ${stolen.length}장 뺏어오기!`);
+  } else if (!quietEmpty) events.push(`${label} (뺏어올 피가 없어요)`);
+  return stolen;
+}
+
+function zeroDeltas(st) {
+  const d = {};
+  for (const id of st.allIds || st.ids) d[id] = st.instantDeltas[id] || 0;
+  return d;
+}
+
+// 4인 이상 광팔기 관전자: 라운드가 승자로 끝나면 구경료(spectatorFee)를 승자에게 낸다 (제로섬)
+function spectatorFees(st, winnerPid, deltas) {
+  const fee = st.opts.spectatorFee || 0;
+  const sp = st.spectatorIds || [];
+  let gain = 0; const lines = [];
+  if (fee > 0 && sp.length) {
+    for (const sid of sp) {
+      const cap = Math.max(0, (st.startBalances[sid] ?? 0) + (st.instantDeltas[sid] || 0));
+      const paid = Math.min(fee, cap);
+      deltas[sid] = (st.instantDeltas[sid] || 0) - paid;
+      gain += paid;
+      if (paid > 0) lines.push(`👀 ${st.names[sid]}(광팔기 관전) → 승자 ${st.names[winnerPid]}에게 ${fmt(paid)}코인`);
+    }
+    if (gain > 0) lines.push(`🃏 광팔기 구경료 합계 +${fmt(gain)}코인 → 승자 획득`);
+  }
+  return { gain, lines };
 }
 
 // 즉시 보너스 지급 (뻑·대통령): 상대 1인당 perOpponent 코인, 제로섬. 남은 잔액을 넘지 않게 한다.
@@ -127,15 +235,14 @@ function instantLines(st) {
 
 function settle(st, winnerPid) {
   const n = st.ids.length;
-  const wScore = scoreHwatu(st.taken[winnerPid]);
+  const wScore = scoreHwatu(st.taken[winnerPid], st.gukjinMode[winnerPid]);
   const gosCount = st.gos[winnerPid] || 0;
   const goMult = Math.pow(2, Math.max(0, gosCount - 2));
   const mengTta = wScore.yeol >= 7 ? 2 : 1;
   const totals = {};
   const breakdown = {};
-  for (const id of st.ids) breakdown[id] = scoreHwatu(st.taken[id]);
-  const deltas = {};
-  st.ids.forEach((id) => { deltas[id] = st.instantDeltas[id] || 0; });
+  for (const id of st.ids) breakdown[id] = scoreHwatu(st.taken[id], st.gukjinMode[id]);
+  const deltas = zeroDeltas(st);
   const lines = [];
   const rows = [];
   lines.push(`족보 ${wScore.total}점${wScore.parts.length ? ' (' + wScore.parts.map((p) => `${p.label} ${p.pts}`).join(' + ') + ')' : ''}`);
@@ -161,12 +268,15 @@ function settle(st, winnerPid) {
     lines.push(`${st.names[lid]}: ${points}점 × ${st.unit.toLocaleString()}코인 = ${rawCoins.toLocaleString()}코인${notes.length ? ` (${notes.join('·')} ×${mult})` : ''}${paid < rawCoins ? ` → 잔액 한도 ${paid.toLocaleString()}코인` : ''}`);
     rows.push({ pid: lid, score: l.total, points, notes, paid });
   }
+  const fee = spectatorFees(st, winnerPid, deltas);
+  winnerGain += fee.gain;
+  lines.push(...fee.lines);
   deltas[winnerPid] = (st.instantDeltas[winnerPid] || 0) + winnerGain;
   lines.push(...instantLines(st));
   st.phase = 'done';
   st.result = {
     emoji: '🌸', title: '스톱! 승리!', reason: '스톱 승리',
-    winners: [winnerPid], ranking: [winnerPid, ...losers.slice().sort((a, b) => totals[b].points - totals[a].points)],
+    winners: [winnerPid], ranking: [winnerPid, ...losers.slice().sort((a, b) => totals[b].points - totals[a].points), ...(st.spectatorIds || [])],
     deltas, lines, winPoints: wScore.total + gosCount, gosCount, goMult, winnerGain,
     instantDeltas: { ...st.instantDeltas }, ppeokCount: { ...st.ppeokCount },
   };
@@ -176,10 +286,9 @@ function settle(st, winnerPid) {
 
 function nagari(st) {
   st.phase = 'done';
-  const deltas = {};
-  st.ids.forEach((id) => { deltas[id] = st.instantDeltas[id] || 0; });
+  const deltas = zeroDeltas(st);
   const lines = ['아무도 기준 점수를 넘겨 스톱하지 못해 무승부로 끝났어요. (점수 정산 없음)',
-    ...st.ids.map((id) => `${st.names[id]} — ${scoreHwatu(st.taken[id]).total}점`),
+    ...st.ids.map((id) => `${st.names[id]} — ${scoreHwatu(st.taken[id], st.gukjinMode[id]).total}점`),
     ...instantLines(st)];
   st.result = {
     emoji: '🌫️', title: '나가리! 아무도 스톱하지 못했어요', reason: '나가리',
@@ -192,11 +301,12 @@ function nagari(st) {
 
 // 3뻑 승리: 즉시 라운드 종료 — 지금까지의 뻑 보너스 누적으로 정산
 function settlePpeokWin(st, pid) {
-  const deltas = {};
-  for (const id of st.ids) deltas[id] = st.instantDeltas[id] || 0;
-  const lines = [...instantLines(st)];
-  lines.push('누적 정산: ' + st.ids.map((id) => `${st.names[id]} ${fmtSigned(deltas[id])}코인 (${(st.ppeokCount[id] || 0)}뻑)`).join(' · '));
-  const losers = st.ids.filter((id) => id !== pid);
+  const deltas = zeroDeltas(st);
+  const fee = spectatorFees(st, pid, deltas);
+  deltas[pid] += fee.gain;
+  const lines = [...instantLines(st), ...fee.lines];
+  lines.push('누적 정산: ' + (st.allIds || st.ids).map((id) => `${st.names[id]} ${fmtSigned(deltas[id])}코인${(st.ppeokCount[id] || 0) ? ` (${(st.ppeokCount[id] || 0)}뻑)` : ''}`).join(' · '));
+  const losers = (st.allIds || st.ids).filter((id) => id !== pid);
   st.phase = 'done';
   st.result = {
     emoji: '👑', title: `${st.names[pid]} 3뻑 승리!`, customTitle: true, reason: '3뻑 승리',
@@ -212,18 +322,19 @@ function settlePpeokWin(st, pid) {
 function settlePresident(st, pid, month) {
   const per = st.opts.president;
   const pay = payInstant(st, pid, per);
-  const deltas = {};
-  for (const id of st.ids) deltas[id] = st.instantDeltas[id] || 0;
+  const deltas = zeroDeltas(st);
+  const fee = spectatorFees(st, pid, deltas);
+  deltas[pid] += fee.gain;
   const monthName = (MONTH_META[month] || {}).name || `${month}월`;
   const cards = st.hands[pid].filter((c) => getHwatu(c).m === month); // 같은 월 4장만 공개
   const text = `👑 ${st.names[pid]}님 대통령! (${month}월 ${monthName} 4장 · 각 ${fmt(per)}코인 · 게임 끝)`;
   st.instantEvents.push({ pid, kind: 'president', perOpponent: per, gain: pay.gain, paidBy: pay.paidBy, text });
-  const lines = [text, ...instantLines(st)];
+  const lines = [text, ...fee.lines, ...instantLines(st)];
   st.phase = 'done';
   st.result = {
     emoji: '👑', title: `${st.names[pid]} 대통령! (${month}월 ${monthName} 4장)`, customTitle: true, reason: '대통령 승리',
-    winners: [pid], ranking: [pid, ...st.ids.filter((id) => id !== pid)],
-    deltas, lines, winPoints: 0, gosCount: 0, goMult: 1, winnerGain: pay.gain,
+    winners: [pid], ranking: [pid, ...(st.allIds || st.ids).filter((id) => id !== pid)],
+    deltas, lines, winPoints: 0, gosCount: 0, goMult: 1, winnerGain: pay.gain + fee.gain,
     president: { pid, month, monthName, cards, perOpponent: per },
     instantDeltas: { ...st.instantDeltas }, ppeokCount: { ...st.ppeokCount },
   };
@@ -233,6 +344,8 @@ function settlePresident(st, pid, month) {
   };
   st.log.push({ t: text, k: 'bonus' });
   sfxPush(st, 'win', 0);
+  st.banner = { kind: 'president', pid, text: `👑 ${st.names[pid]}님 대통령! (${month}월 ${monthName} 4장)` };
+  sfxPush(st, 'say', 480, '대통령!');
 }
 
 // 뻑 발생 처리
@@ -262,6 +375,11 @@ function handlePpeok(st, pid, month, events, la) {
   st.instantEvents.push({ pid, kind: 'ppeok', count, perOpponent: amt, gain: pay.gain, paidBy: pay.paidBy, text });
   st.log.push({ t: `${st.names[pid]} — ${text}`, k: 'bonus' });
   sfxPush(st, 'ppeok', 160);
+  const shout = count >= 3 ? '쓰리뻑!' : count === 2 ? '투뻑!' : kind === 'ppeok1' ? '첫뻑!' : '뻑!';
+  const bIcon = count >= 3 ? '💥💥💥' : count === 2 ? '🔥🔥' : kind === 'ppeok1' ? '🔥' : '💥';
+  const bTail = count >= 3 ? ' · 게임 끝!' : pay.gain > 0 ? ` (+${fmt(pay.gain)}코인)` : '';
+  st.banner = { kind, pid, text: `${bIcon} ${st.names[pid]}님 ${shout}${bTail}` };
+  sfxPush(st, 'say', 620, shout);
   if (la) la.celebrate = { kind, text, pid };
 }
 
@@ -278,7 +396,7 @@ function afterTurn(st, pid, tookAny, isLastCard, events) {
   }
   st.lastAction.events = events;
   if (events.length) st.log.push({ t: `${st.names[pid]} — ${events.join(' / ')}`, k: events.some((e) => e.includes('뻑')) ? 'bonus' : 'good' });
-  const sc = scoreHwatu(st.taken[pid]).total;
+  const sc = scoreHwatu(st.taken[pid], st.gukjinMode[pid]).total;
   const thr = st.threshold;
   const handLeft = (st.hands[pid] || []).length;
   const nextPid = st.ids[(st.turnIdx + 1) % st.ids.length];
@@ -315,13 +433,17 @@ function resolveDraw(st, pid, card, la, tookWithHand, cm, events) {
   let ppeokThisTurn = false;
   if (st.deck.length) {
     let bonusN = 0;
-    // 덱에서 한 장씩 뒤집다가 보너스 패가 나오면 +2피로 가져가고 다음 장을 계속 뒤집는다
+    let bonusStealN = 0;
+    // 덱에서 한 장씩 뒤집다가 보너스 패가 나오면 +2피 + 다른 참가자 피 1장씩 뺏어오기 후 다음 장을 계속 뒤집는다
     while (st.deck.length) {
       const cand = st.deck.pop();
       if (isBonusCard(cand)) {
         addTaken(st, pid, [cand]);
         la.bonusDraw.push(cand);
         events.push('✨ 뒤집은 보너스 쌍피! +2피');
+        const stolen = stealPiFromAll(st, pid, events, '🎁 보너스 효과');
+        la.piSteals = [...(la.piSteals || []), ...stolen];
+        bonusStealN += stolen.length;
         bonusN++;
         continue;
       }
@@ -331,6 +453,7 @@ function resolveDraw(st, pid, card, la, tookWithHand, cm, events) {
       break;
     }
     if (bonusN) sfxPush(st, 'bonus', 100);
+    if (bonusStealN) sfxPush(st, 'steal', 150);
     if (!d) isLastCard = st.deck.length === 0;
     if (d) {
       sfxPush(st, 'flip', 120);
@@ -362,9 +485,11 @@ function resolveDraw(st, pid, card, la, tookWithHand, cm, events) {
         sfxPush(st, 'match', 180);
         if (tookWithHand === 0 && sameD.length === 1 && sameD[0] === card) {
           sfxPush(st, 'special', 230);
+          sfxPush(st, 'say', 560, '쪽!');
           if (!isLastCard) stealPi(st, pid, 1, events, '쪽! 낸 패를 그대로 먹고'); else events.push('쪽!');
         } else if (sameD.length >= 3) {
           sfxPush(st, 'special', 230);
+          sfxPush(st, 'say', 560, '쓸!');
           if (!isLastCard) stealPi(st, pid, 1, events, '쓸! 여러 장 한꺼번에'); else events.push('쓸!');
         }
       } else {
@@ -379,6 +504,7 @@ function resolveDraw(st, pid, card, la, tookWithHand, cm, events) {
 
 function finishTurn(st, pid, la, ppeokThisTurn, isLastCard, events) {
   la.took = [...(la.handTook || []), ...(la.drawTook || [])];
+  updateBisang(st);
   const tookAny = la.took.length > 0;
   // 일반 카드 턴 완료 카운트 (보너스 패만 낸 턴은 세지 않음)
   st.turnsPlayed[pid] = (st.turnsPlayed[pid] || 0) + 1;
@@ -432,12 +558,13 @@ function pickValue(cid) {
 }
 
 // ---------- 먹은 패 정리 렌더 도우미: 왼쪽 광 | 가운데 열끗·띠 | 오른쪽 피(껍데기) ----------
-function sortTakenGroups(ids) {
+function sortTakenGroups(ids, gukjinMode = 'yeol') {
   const g = { gwang: [], yeol: [], tti: [], pi: [] };
   for (const c of ids || []) {
     const h = getHwatu(c);
     if (!h) continue;
-    if (h.kind === 'gwang') g.gwang.push(c);
+    if (h.id === '9-0' && gukjinMode === 'ssangpi') g.pi.push(c);      // 국진 → 쌍피로 변경한 경우 피(껍데기) 칸으로
+    else if (h.kind === 'gwang') g.gwang.push(c);
     else if (h.kind === 'yeol') g.yeol.push(c);
     else if (h.kind === 'tti') g.tti.push(c);
     else g.pi.push(c); // 피·쌍피·보너스(껍데기)
@@ -472,16 +599,17 @@ function tgSubCol(cls, cards, labelHtml) {
   </div>`;
 }
 
-function takenPileHtml(ids, piVal, compact = false) {
+function takenPileHtml(ids, piVal, compact = false, opts = {}) {
   const list = ids || [];
   if (!list.length) return '<div class="gs-taken-empty">아직 먹은 패가 없어요</div>';
-  const g = sortTakenGroups(list);
+  const g = sortTakenGroups(list, opts.gukjinMode || 'yeol');
   const piSum = piVal != null ? piVal : g.pi.reduce((a, c) => a + (getHwatu(c).kind === 'pi' ? 1 : 2), 0);
+  const yeolShown = opts.yeolCount != null ? opts.yeolCount : g.yeol.length;
   return `<div class="gs-taken-sorted ${compact ? 'compact' : ''}">
     ${tgCol('gs-tg-gwang', g.gwang, `광 <b>${g.gwang.length}</b>`)}
     <div class="gs-tg gs-tg-mid" style="flex-grow:${4 + g.yeol.length + g.tti.length}">
       <div class="gs-tg-pair">
-        ${tgSubCol('gs-tg-yeol', g.yeol, `열 <b>${g.yeol.length}</b>`)}
+        ${tgSubCol('gs-tg-yeol', g.yeol, `열 <b>${yeolShown}</b>`)}
         ${tgSubCol('gs-tg-tti', g.tti, `띠 <b>${g.tti.length}</b>`)}
       </div>
     </div>
@@ -493,9 +621,9 @@ export default {
   id: 'gostop',
   name: '고스톱',
   emoji: '🌸',
-  tagline: '맞고(2인) · 3인 고스톱',
-  desc: '전통 화투 48장(+보너스 쌍피 3장)으로 같은 월을 맞춰 족보를 모아요. 7점(3인은 3점) 이상이면 고! 아니면 스톱! 뻑 보너스(첫뻑·2뻑·3뻑)·대통령·피박·광박까지 짜릿해요.',
-  minPlayers: 2, maxPlayers: 3, solo: false, betting: true,
+  tagline: '맞고(2인) · 3인 고스톱 · 4인+ 광팔기 관전',
+  desc: '전통 화투 48장(+보너스 쌍피 3장)으로 같은 월을 맞춰 족보를 모아요. 7점(3인은 3점) 이상이면 고! 아니면 스톱! 비상 알림·보너스 패 피 뺏기·9월 국진 1회 변경·4인 이상 광팔기 관전까지!',
+  minPlayers: 2, maxPlayers: 6, solo: false, betting: true,
   options: [
     {
       key: 'unit', label: '점당', def: GOSTOP_DEFAULTS.unit,
@@ -509,12 +637,18 @@ export default {
     { key: 'ppeok2', label: '2뻑 (상대 1인당)', def: GOSTOP_DEFAULTS.ppeok2, house: true, min: 0, max: 1000000, step: 100, unit: '코인' },
     { key: 'ppeok3', label: '3뻑 (상대 1인당 · 게임 끝)', def: GOSTOP_DEFAULTS.ppeok3, house: true, min: 0, max: 1000000, step: 100, unit: '코인' },
     { key: 'president', label: '대통령 4장 (상대 1인당 · 게임 끝)', def: GOSTOP_DEFAULTS.president, house: true, min: 0, max: 10000000, step: 1000, unit: '코인' },
+    { key: 'spectatorFee', label: '광팔기 구경료 (4인 이상 관전자 → 승자)', def: GOSTOP_DEFAULTS.spectatorFee, house: true, min: 0, max: 100000, step: 100, unit: '코인' },
   ],
   rules: [
     '2명이면 맞고(손패 10장, 바닥 8장, 7점 나기), 3명이면 고스톱(손패 7장, 바닥 6장, 3점 나기)!',
     '전통 화투 48장 + 보너스 쌍피(기본 3장, 설정 0~3장) = 51장. 손패 한 장을 내서 바닥의 같은 월과 맞추고, 덱에서 한 장을 뒤집어 맞춰요.',
     '바닥에 같은 월 패가 두 장 있으면 둘 중 원하는 한 장만 먹어요(고르는 화면이 뜸). 뒤집은 패로도 두 장 중 하나를 골라요. 단, 뻑으로 세 장이 쌓인 월을 싹쓸이하면 폭탄!',
     '보너스 패: 손에서 내면 +2피 후 덱에서 1장 보충·계속 내 차례 / 뒤집히면 +2피 후 다음 장 계속 / 바닥에 깔리면 선이 가져가요.',
+    '보너스 패를 얻으면(바닥·손패·뒤집기 모두) 다른 모든 참가자에게서 피 1장씩 뺏어와요 (일반 피 우선, 없으면 쌍피 1장, 없으면 건너뜀).',
+    '비상 알림: 청단·홍단·초단·고도리 2장을 먹었는데 3번째가 아직 상대에게 안 죽었거나, 광을 2장 이상 먹고 남은 광이 살아 있다면 🚨비상 배지 + 사이렌!',
+    '9월 국진(9-0): 먹으면 자기 차례에 한 번 열끗 ⇄ 쌍피(2피)로 변경할 수 있어요. 바꾸면 점수·열끗/멍따 계산이 바로 반영되고 그 판에선 고정!',
+    '4인 이상이면 이번 판 진행자 3명(51장)만 플레이하고 나머지는 👀 광팔기·관전! 관전자는 라운드가 승자로 끝나면 구경료를 승자에게 내고, 진행자는 판마다 돌아가요.',
+    '연속으로 한 판 더 하면 전 판 승자가 선(먼저 시작)으로 시작해요! (나가리면 기존 순서 유지/순환)',
     '족보: 광(삼광 3·비삼광 2·사광 4·오광 15), 열끗 5장부터·고도리 5점, 띠 5장부터·홍단/청단/초단 3점, 피 10장부터(쌍피·보너스=2피)',
     '뻑 보너스: 첫뻑은 각자 자기 첫 번째 턴에 낸 뻑만! (도중 뻑은 보너스 없음) · 2뻑 2,000 · 3뻑 3,000 + 게임 끝 (기본값 · 설정에서 변경)',
     '대통령: 시작 손패에 같은 월 4장이면 상대 1인당 10,000코인, 즉시 게임 끝 (기본값 · 설정에서 변경)',
@@ -523,7 +657,17 @@ export default {
   ],
 
   create(players, opts = {}) {
-    const ids = players.map((p) => p.id);
+    const allIds = players.map((p) => p.id);
+    const totalN = allIds.length;
+    const round = opts.round || 0;
+    const hasStartSeat = Number.isInteger(opts.startSeat) && opts.startSeat >= 0 && opts.startSeat < totalN;
+    // 4인 이상: 이번 판 진행자 3명만 실제 고스톱(51장)을 하고, 나머지는 광팔기(관전)
+    // 연속 게임: 전 판 승자(선)가 먼저 시작 (나가리·무승부면 그대로/순환)
+    const shift = hasStartSeat ? opts.startSeat : (totalN <= 3 ? 0 : round % totalN);
+    const ids = totalN <= 3
+      ? allIds.map((_, k) => allIds[(shift + k) % totalN])
+      : [0, 1, 2].map((k) => allIds[(shift + k) % totalN]);
+    const spectatorIds = allIds.filter((id) => !ids.includes(id));
     const n = ids.length;
     const balances = opts.balances || {};
     const cfg = {
@@ -533,6 +677,7 @@ export default {
       ppeok2: intOpt(opts.ppeok2, GOSTOP_DEFAULTS.ppeok2, 0, 10000000),
       ppeok3: intOpt(opts.ppeok3, GOSTOP_DEFAULTS.ppeok3, 0, 10000000),
       president: intOpt(opts.president, GOSTOP_DEFAULTS.president, 0, 100000000),
+      spectatorFee: intOpt(opts.spectatorFee, GOSTOP_DEFAULTS.spectatorFee, 0, 10000000),
     };
     const dealN = n === 2 ? 10 : 7;
     const floorN = n === 2 ? 8 : 6;
@@ -567,23 +712,33 @@ export default {
     }
 
     const st = {
-      phase: 'play', players, ids, names: Object.fromEntries(players.map((p) => [p.id, p.name])),
+      phase: 'play', players, allIds, ids, spectatorIds, names: Object.fromEntries(players.map((p) => [p.id, p.name])),
       unit: cfg.unit, threshold: n === 2 ? 7 : 3, opts: cfg,
-      startBalances: Object.fromEntries(ids.map((id) => [id, balances[id] ?? 0])),
+      starterId: ids[0], starterFromWinner: hasStartSeat,
+      startBalances: Object.fromEntries(allIds.map((id) => [id, balances[id] ?? 0])),
       hands, floor, deck, taken: Object.fromEntries(ids.map((id) => [id, []])),
       gos: Object.fromEntries(ids.map((id) => [id, 0])), lastOffer: Object.fromEntries(ids.map((id) => [id, 0])),
-      turnIdx: 0, goStop: null, pick: null, lastAction: null, log: [], result: null, round: opts.round || 0,
+      turnIdx: 0, goStop: null, pick: null, lastAction: null, log: [], result: null, round,
       ppeokCount: Object.fromEntries(ids.map((id) => [id, 0])),
       turnsPlayed: Object.fromEntries(ids.map((id) => [id, 0])),
-      instantDeltas: Object.fromEntries(ids.map((id) => [id, 0])),
+      instantDeltas: Object.fromEntries(allIds.map((id) => [id, 0])),
       instantEvents: [],
+      gukjinMode: Object.fromEntries(ids.map((id) => [id, 'yeol'])),
+      gukjinSwitched: Object.fromEntries(ids.map((id) => [id, false])),
+      bisang: {}, bisangSeen: {}, bisangFlash: [], banner: null,
       sfx: { seq: 0, ev: [] },
     };
     addTaken(st, ids[0], starterBonus);
-    st.log.push({ t: `🌸 ${n === 2 ? '맞고' : '3인 고스톱'} 시작! 화투 ${deckIds.length}장(보너스 ${cfg.bonusCount}장) · ${n === 2 ? '7점' : '3점'} 이상이면 고/스톱 · 점당 ${fmt(st.unit)}코인`, k: 'info' });
+    const specTxt = spectatorIds.length ? ` · 👀 광팔기 관전: ${spectatorIds.map((id) => st.names[id]).join(', ')} (구경료 ${fmt(cfg.spectatorFee)}코인 → 승자)` : '';
+    st.log.push({ t: `🌸 ${n === 2 ? '맞고' : '3인 고스톱'} 시작! 화투 ${deckIds.length}장(보너스 ${cfg.bonusCount}장) · ${n === 2 ? '7점' : '3점'} 이상이면 고/스톱 · 점당 ${fmt(st.unit)}코인${specTxt}`, k: 'info' });
     if (starterBonus.length) {
-      st.log.push({ t: `🃏 바닥 보너스 ${starterBonus.length}장 → ${st.names[ids[0]]}님이 가져갔어요 (+${starterBonus.length * 2}피)`, k: 'good' });
+      const stEvents = [];
+      const stolen = stealPiFromAll(st, ids[0], stEvents, '🎁 바닥 보너스 효과', true);
+      st.log.push({ t: `🃏 바닥 보너스 ${starterBonus.length}장 → ${st.names[ids[0]]}님이 가져갔어요 (+${starterBonus.length * 2}피)${stolen.length ? ' · ' + stEvents[0] : ''}`, k: 'good' });
     }
+    st.bisang = computeBisang(st);
+    for (const id of st.ids) st.bisangSeen[id] = {};
+    st.bisangFlash = [];
 
     // 대통령(총통): 시작 손패에 같은 월 4장 → 즉시 승리 (상대 1인당 대통령 금액, 기본 10,000코인)
     for (const id of ids) {
@@ -592,7 +747,7 @@ export default {
       const hit = Object.keys(cnt).find((m) => Number(m) >= 1 && Number(m) <= 12 && cnt[m] >= 4);
       if (hit) { settlePresident(st, id, Number(hit)); return st; }
     }
-    st.log.push({ t: `${st.names[ids[0]]} 님이 먼저 시작!`, k: 'info' });
+    st.log.push({ t: `🎯 선: ${st.names[ids[0]]}${hasStartSeat ? ' (전 판 승자)' : ''} 님이 먼저 시작!`, k: 'info' });
     return st;
   },
 
@@ -605,15 +760,44 @@ export default {
 
   action(st, pid, a) {
     if (st.phase === 'done') return { ok: false };
+    st.banner = null; // 새 행동이 들어오면 지난 배너는 지운다 (행동 중 새 이벤트가 또 띄움)
     const n = st.ids.length;
+
+    // ---- 9월 국진(열끗 ⇄ 쌍피) 1회 변경: 자기 차례(play)에만, 9-0을 먹은 사람만, 한 판에 1번 ----
+    if (a && a.type === 'gukjin') {
+      if (st.phase !== 'play' || pid !== st.ids[st.turnIdx]) return { ok: false, error: '내 차례에만 국진을 바꿀 수 있어요.' };
+      if (!st.taken[pid] || !st.taken[pid].includes('9-0')) return { ok: false, error: '9월 국진(열끗)을 먹은 사람만 바꿀 수 있어요.' };
+      if (st.gukjinSwitched[pid]) return { ok: false, error: '국진은 한 판에 한 번만 바꿀 수 있어요.' };
+      const next = st.gukjinMode[pid] === 'ssangpi' ? 'yeol' : 'ssangpi';
+      sfxReset(st); sfxPush(st, 'prompt', 0);
+      st.gukjinMode[pid] = next;
+      st.gukjinSwitched[pid] = true;
+      const nsc = scoreHwatu(st.taken[pid], next).total;
+      st.log.push({ t: `🃏 ${st.names[pid]} 님 9월 국진을 ${next === 'ssangpi' ? '쌍피(2피)' : '열끗'}로 변경! (1회 변경 완료 · 현재 ${nsc}점)`, k: 'good' });
+      if (st.lastAction) st.lastAction.events = [...(st.lastAction.events || []), `🃏 국진 → ${next === 'ssangpi' ? '쌍피' : '열끗'} (1회 변경)`];
+      updateBisang(st);
+      return { ok: true };
+    }
 
     if (st.phase === 'goStop') {
       if (pid !== st.goStop.pid) return { ok: false, error: '차례가 아니에요.' };
-      if (a.type === 'stop') { sfxReset(st); settle(st, pid); return { ok: true }; }
+      if (a.type === 'stop') {
+        sfxReset(st); sfxPush(st, 'stop', 0);
+        st.banner = { kind: 'stop', pid, text: `🛑 ${st.names[pid]}님 스톱!` };
+        sfxPush(st, 'say', 140, '스톱!');
+        settle(st, pid);
+        return { ok: true };
+      }
       if (a.type === 'go') {
         if (st.goStop.isLast) return { ok: false, error: '더 뽑을 카드가 없어요. 스톱만 가능해요.' };
         sfxReset(st); sfxPush(st, 'go', 0);
         st.gos[pid] = (st.gos[pid] || 0) + 1;
+        const gosN = st.gos[pid];
+        const goWord = gosN === 1 ? '원고!' : gosN === 2 ? '투고!' : gosN === 3 ? '쓰리고!' : `${gosN}고!`;
+        const goIcon = gosN === 1 ? '🔥' : gosN === 2 ? '🔥🔥' : '💥💥💥';
+        const goMultTxt = gosN >= 3 ? ` · ×${Math.pow(2, gosN - 2)}배` : '';
+        st.banner = { kind: 'go', pid, text: `${goIcon} ${st.names[pid]}님 ${goWord} (${gosN}고${goMultTxt})` };
+        sfxPush(st, 'say', 140, goWord);
         st.lastOffer[pid] = Math.max(st.lastOffer[pid] || 0, st.goStop.score);
         st.log.push({ t: `🔥 ${st.names[pid]} 님 고! (${st.gos[pid]}고) 계속 갑니다!`, k: 'bonus' });
         st.goStop = null;
@@ -664,14 +848,17 @@ export default {
     const card = hand.splice(ci, 1)[0];
     const cObj = getHwatu(card);
 
-    // ---- 손에서 보너스 패(쌍피)를 냄: +2피 → 덱에서 1장 보충 → 계속 내 차례 ----
+    // ---- 손에서 보너스 패(쌍피)를 냄: +2피 + 다른 모든 참가자에게서 피 1장씩 뺏어오기 → 덱에서 1장 보충 → 계속 내 차례 ----
     if (isBonusCard(cObj)) {
       sfxReset(st); sfxPush(st, 'bonus', 0);
       const events = [];
-      const la = { pid, handCard: card, drawCard: null, bonusPlay: true, took: [card], handTook: [card], drawTook: [], events, bonusDraw: [] };
+      const la = { pid, handCard: card, drawCard: null, bonusPlay: true, took: [card], handTook: [card], drawTook: [], events, bonusDraw: [], piSteals: [] };
       st.lastAction = la;
       addTaken(st, pid, [card]);
       events.push('✨ 보너스 쌍피! +2피');
+      const stolen = stealPiFromAll(st, pid, events, '🎁 보너스 효과');
+      la.piSteals = stolen;
+      if (stolen.length) sfxPush(st, 'steal', 90);
       let replaced = false;
       if (st.deck.length) {
         const r = st.deck.pop();
@@ -679,7 +866,8 @@ export default {
         replaced = true;
       }
       if (replaced) events.push('덱에서 1장 보충 → 계속 내 차례');
-      st.log.push({ t: `${st.names[pid]} — 보너스 쌍피 +2피${replaced ? ' · 덱에서 1장 보충' : ''}`, k: 'good' });
+      st.log.push({ t: `${st.names[pid]} — ${events.join(' / ')}${replaced ? ' · 덱에서 1장 보충' : ''}`, k: 'good' });
+      updateBisang(st);
       // 턴 유지. (보충 카드도 보너스면 같은 차례에 또 낼 수 있다)
       // 남은 손패가 없고 덱도 비었으면 판을 마무리.
       if (st.hands[pid].length === 0 && st.deck.length === 0) {
@@ -744,6 +932,14 @@ export default {
       return { type: 'go' };
     }
     const pid = st.ids[st.turnIdx];
+    // 9월 국진을 먹었고 아직 변경 전이면: 쌍피로 바꿔 점수가 더 높아질 때 자동 변경
+    if (st.phase === 'play' && (st.taken[pid] || []).includes('9-0') && !st.gukjinSwitched[pid]) {
+      const curMode = st.gukjinMode[pid] || 'yeol';
+      const altMode = curMode === 'ssangpi' ? 'yeol' : 'ssangpi';
+      const curSc = scoreHwatu(st.taken[pid], curMode).total;
+      const altSc = scoreHwatu(st.taken[pid], altMode).total;
+      if (altSc > curSc) return { type: 'gukjin' };
+    }
     const card = botPlayCard(st, pid);
     if (!card) return null;
     return { type: 'play', card };
@@ -752,16 +948,24 @@ export default {
   view(st, viewerId) {
     const scores = {};
     for (const id of st.ids) {
-      const s = scoreHwatu(st.taken[id]);
+      const s = scoreHwatu(st.taken[id], st.gukjinMode[id]);
       scores[id] = { total: s.total, gwang: s.gwang, yeol: s.yeol, ttiCount: s.ttiCount, pi: s.pi, piCards: s.piCards, bonus: s.bonus, parts: s.parts.map((p) => `${p.label} ${p.pts}`) };
     }
     // 고를 수 있는 두 장은 해당 차례의 플레이어에게만 고르는 UI로 보여 준다 (다른 사람은 구경만)
     const pickView = (st.phase === 'pick' && st.pick && viewerId === st.pick.pid)
       ? { pid: st.pick.pid, month: st.pick.month, source: st.pick.source, options: st.pick.options.slice(), handCard: st.pick.handCard, drawCard: st.pick.drawCard }
       : null;
+    const isSpectator = !!viewerId && (st.spectatorIds || []).includes(viewerId);
+    const viewerActive = !!viewerId && st.ids.includes(viewerId);
+    const canSwitchGukjin = !!(viewerActive && st.phase === 'play' && this.actorId(st) === viewerId
+      && st.taken[viewerId].includes('9-0') && !st.gukjinSwitched[viewerId]);
+    const bisang = computeBisang(st);   // 매 뷰마다 현재 먹은 패 기준으로 신선하게 계산 (배지·모달·관전 모두 최신)
     return {
       phase: st.phase, players: st.players, me: viewerId, actorId: this.actorId(st),
+      activeIds: st.ids.slice(), spectatorIds: (st.spectatorIds || []).slice(), isSpectator, allCount: (st.allIds || st.ids).length,
+      spectatorFee: st.opts.spectatorFee || 0,
       turnId: st.ids[st.turnIdx], threshold: st.threshold, unit: st.unit,
+      starterId: st.starterId || st.ids[0], starterFromWinner: !!st.starterFromWinner,
       myHand: viewerId && st.hands[viewerId] ? st.hands[viewerId].slice() : [],
       handCounts: Object.fromEntries(st.ids.map((id) => [id, st.hands[id].length])),
       floor: st.floor.slice(), deckCount: st.deck.length,
@@ -771,6 +975,8 @@ export default {
       ppeokCount: { ...st.ppeokCount }, instantDeltas: { ...st.instantDeltas },
       bonusCount: st.opts.bonusCount,
       turnsPlayed: { ...st.turnsPlayed },
+      gukjinMode: { ...st.gukjinMode }, gukjinSwitched: { ...st.gukjinSwitched }, canSwitchGukjin,
+      bisang, bisangFlash: st.bisangFlash || [], banner: st.banner || null,
       seq: st.sfx ? st.sfx.seq : 0,
       sfx: st.sfx ? { seq: st.sfx.seq, ev: st.sfx.ev } : null,
     };
@@ -789,19 +995,32 @@ export default {
       const s = view.scores[p.id];
       const gos = view.gos[p.id] || 0;
       const pkN = (view.ppeokCount && view.ppeokCount[p.id]) || 0;
+      const bs = (view.bisang && view.bisang[p.id]) || [];
+      const gukjinSw = view.gukjinSwitched && view.gukjinSwitched[p.id];
       return `<div class="gs-player-head"><span class="pav">${esc(p.emoji)}</span><span class="pname">${esc(p.name)}</span>
+        ${view.starterId === p.id ? '<span class="mini-tag me gs-starter-tag">선</span>' : ''}
         <span class="gs-score">${s.total}점</span>${gos ? `<span class="mini-tag warn">${gos}고</span>` : ''}${pkN ? `<span class="mini-tag warn">💥 ${pkN}뻑</span>` : ''}
+        ${gukjinSw ? `<span class="mini-tag">국진→${(view.gukjinMode || {})[p.id] === 'ssangpi' ? '쌍피' : '열끗'}</span>` : ''}
+        ${bs.map((l) => `<span class="gs-bisang-badge">🚨 ${esc(l)}</span>`).join('')}
         <span class="gs-cnts">광${s.gwang} 열${s.yeol} 띠${s.ttiCount} 피${s.pi}</span>
         ${p.id !== me ? `<span class="gs-handcnt">손패 ${view.handCounts[p.id]}장</span>` : ''}
       </div>`;
     };
 
-    // 1. 상대(들)의 먹은 패 — 맨 위, 작고 촘촘하게
-    const oppPlayers = view.players.filter((p) => (me ? p.id !== me : true));
-    const mePlayer = me ? view.players.find((p) => p.id === me) : null;
+    // 1. 상대(들)의 먹은 패 — 맨 위, 작고 촘촘하게 (관전자는 진행자 전원을 상대로 본다)
+    const activeIds = view.activeIds || view.players.map((p) => p.id);
+    const activePlayers = view.players.filter((p) => activeIds.includes(p.id));
+    const meActive = !!me && activePlayers.some((p) => p.id === me);
+    const oppPlayers = activePlayers.filter((p) => (meActive ? p.id !== me : true));
+    const mePlayer = meActive ? activePlayers.find((p) => p.id === me) : null;
+    const bisangStrip = (view.spectatorIds && view.spectatorIds.length)
+      ? `<div class="gs-spectators">👀 광팔기 · 관전 중: ${view.spectatorIds.map((id) => { const p = view.players.find((x) => x.id === id); return p ? `${esc(p.emoji)} ${esc(p.name)}` : ''; }).join(', ')} <small>구경료 ${fmt(view.spectatorFee || 0)}코인 → 승자</small></div>` : '';
     const oppsBox = oppPlayers.map((p) => `<div class="gs-player gs-opp ${isOn(p.id) ? 'on' : ''}">
       ${headOf(p)}
-      ${takenPileHtml(view.taken[p.id], view.scores[p.id].pi, true)}
+      <button type="button" class="gs-pile-btn" data-gsinspect="${esc(p.id)}" aria-label="${esc(p.name)} 님 먹은 패 크게 보기" title="눌러서 먹은 패 크게 보기">
+        ${takenPileHtml(view.taken[p.id], view.scores[p.id].pi, true, { gukjinMode: (view.gukjinMode || {})[p.id], yeolCount: view.scores[p.id].yeol })}
+        <span class="gs-inspect-hint">🔍 보기</span>
+      </button>
     </div>`).join('');
 
     const la = view.lastAction;
@@ -814,17 +1033,24 @@ export default {
     }).join('');
 
     const lastLine = la ? `<div class="gs-lastact">
-        <span class="gs-la-label">방금</span>
-        ${la.handCard ? `<span class="gs-la-item">${hcard(la.handCard, 'hcard-tiny')}<small>${la.bonusPlay ? '보너스 패' : '낸 패'}</small></span>` : ''}
-        ${la.bonusDraw && la.bonusDraw.length ? `<span class="gs-la-item">${la.bonusDraw.map((c) => hcard(c, 'hcard-tiny')).join('')}<small>뒤집은 보너스</small></span>` : ''}
-        ${la.drawCard ? `<span class="gs-la-arrow">→</span><span class="gs-la-item">${hcard(la.drawCard, 'hcard-tiny')}<small>뒤집은 패</small></span>` : ''}
+        <span class="gs-la-label">${la.pid ? `${esc(nameOf(la.pid))} 방금` : '방금'}</span>
+        ${la.handCard ? `<span class="gs-la-item">${hcard(la.handCard, 'hcard-mini')}<small>${la.bonusPlay ? '보너스 패' : '낸 패'}</small></span>` : ''}
+        ${la.bonusDraw && la.bonusDraw.length ? `<span class="gs-la-item">${la.bonusDraw.map((c) => hcard(c, 'hcard-mini')).join('')}<small>뒤집은 보너스</small></span>` : ''}
+        ${la.drawCard ? `<span class="gs-la-arrow">→</span><span class="gs-la-item">${hcard(la.drawCard, 'hcard-mini')}<small>뒤집은 패</small></span>` : ''}
         ${la.events && la.events.length ? `<span class="gs-la-events">${la.events.map((e) => `<span class="gs-ev">${esc(e)}</span>`).join('')}</span>` : ''}
       </div>` : '';
     const celebrate = la && la.celebrate
       ? `<div class="gs-celebrate ${esc(la.celebrate.kind)}" role="status">${esc(la.celebrate.text)}</div>` : '';
+    const banner = view.banner
+      ? `<div class="gs-banner gs-banner-${esc(view.banner.kind || 'info')}" role="status" aria-live="assertive"><span>${esc(view.banner.text || '')}</span></div>` : '';
+    const bisangBanner = (view.bisangFlash && view.bisangFlash.length)
+      ? `<div class="gs-bisang-banner" role="status">${view.bisangFlash.map((f) => `<span>🚨 ${esc(nameOf(f.pid))} ${esc(f.label)}!!</span>`).join('')}</div>` : '';
 
     let bar = '';
-    if (view.phase === 'done') {
+    if (view.isSpectator) {
+      bar = view.phase === 'done' ? '<div class="turn-line">🎉 판이 끝났어요! 결과를 확인하세요.</div>'
+        : `<div class="turn-line">👀 광팔기 · 관전 중… ${esc(nameOf(view.actorId))} 님이 플레이해요</div>`;
+    } else if (view.phase === 'done') {
       bar = '<div class="turn-line">🎉 판이 끝났어요! 결과를 확인하세요.</div>';
     } else if (view.phase === 'goStop') {
       const gs = view.goStop;
@@ -866,11 +1092,22 @@ export default {
     }
 
     // 3. 내 먹은 패 — 내 손패 바로 위(내 앞!)
+    const myGukjinHtml = (() => {
+      if (!meActive || !view.taken[me] || !view.taken[me].includes('9-0')) return '';
+      const mode = (view.gukjinMode || {})[me] || 'yeol';
+      if ((view.gukjinSwitched || {})[me]) return `<div class="gs-gukjin-row"><span class="gs-gukjin-done">🃏 9월 국진: ${mode === 'ssangpi' ? '쌍피(2피)' : '열끗'} · 변경 완료</span></div>`;
+      if (!view.canSwitchGukjin) return `<div class="gs-gukjin-row"><span class="gs-gukjin-hint">🃏 9월 국진 보유 — 내 차례에 열끗 ⇄ 쌍피 1회 변경 가능</span></div>`;
+      return `<div class="gs-gukjin-row"><button class="btn btn-peach sm gs-gukjin-btn" data-act='${esc(JSON.stringify({ type: 'gukjin' }))}'>🃏 국진: ${mode === 'ssangpi' ? '쌍피 → 열끗' : '열끗 → 쌍피'} (1회 변경)</button></div>`;
+    })();
     const mineBox = mePlayer ? `<div class="gs-player gs-mine ${isOn(mePlayer.id) ? 'on' : ''}">
       <div class="gs-mine-title">🖐 내 먹은 패 <small>${esc(mePlayer.name)}</small></div>
       ${headOf(mePlayer)}
-      ${takenPileHtml(view.taken[mePlayer.id], view.scores[mePlayer.id].pi, false)}
-    </div>` : '';
+      ${myGukjinHtml}
+      <button type="button" class="gs-pile-btn" data-gsinspect="${esc(mePlayer.id)}" aria-label="내가 먹은 패 크게 보기" title="눌러서 먹은 패 크게 보기">
+        ${takenPileHtml(view.taken[mePlayer.id], view.scores[mePlayer.id].pi, false, { gukjinMode: (view.gukjinMode || {})[mePlayer.id], yeolCount: view.scores[mePlayer.id].yeol })}
+        <span class="gs-inspect-hint">🔍 보기</span>
+      </button>
+    </div>` : (view.isSpectator ? `<div class="gs-player gs-spectator-box">👀 광팔기 · 관전 중 <small>${esc(nameOf(me))} 님은 이번 판을 구경해요 · 구경료 ${fmt(view.spectatorFee || 0)}코인 → 승자</small></div>` : '');
 
     const hand = (view.myHand || []).map((c) => {
       const dis = !myTurn ? 'disabled' : '';
@@ -879,6 +1116,7 @@ export default {
 
     root.innerHTML = `
       <div class="game-board gs-board felt">
+        ${bisangStrip}
         <div class="gs-opps">${oppsBox || '<div class="gs-taken-empty">상대가 없어요</div>'}</div>
         <div class="gs-table">
           <div class="gs-floor-wrap">
@@ -891,15 +1129,17 @@ export default {
           </div>
         </div>
         ${celebrate}
+        ${bisangBanner}
         ${lastLine}
         ${bar}
         ${mineBox}
-        <div class="myhand-wrap">
+        ${view.isSpectator ? '' : `<div class="myhand-wrap">
           <div class="hand-label">내 손패 (${(view.myHand || []).length}장)</div>
           <div class="hand-row gs-hand">${hand || '<div class="empty-note">손패가 없어요</div>'}</div>
-        </div>
+        </div>`}
         <div class="gamelog">${logHtml(view.log)}</div>
-      </div>`;
+      </div>
+      ${banner}`;
     bindActs(root, (a) => ctx.send(a));
   },
 };

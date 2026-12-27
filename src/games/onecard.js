@@ -44,14 +44,31 @@ function drawCards(st, pid, count) {
     if (!st.deck.length) {
       if (st.discard.length <= 1) break;
       const top = st.discard[st.discard.length - 1];
-      st.deck = shuffle(st.discard.slice(0, -1));
+      st.deck = shuffle(st.discard.slice(0, -1));   // 덱이 비면 바닥 맨 위 카드 밑의 discard 더미를 다시 섞는다
       st.discard = [top];
       st.log.push({ t: '덱이 비어서 낸 카드 더미를 다시 섞었어요.', k: 'info' });
     }
+    if (!st.deck.length) break;
     st.hands[pid].push(st.deck.pop());
     drawn++;
   }
+  syncOneCard(st);
   return drawn;
+}
+
+// 원카드 안전 상태: 1장이 아니면 항상 초기화(false), 1장일 때만 선언해야 safe=true가 된다
+export function syncOneCard(st) {
+  if (!st.oneCardSafe) st.oneCardSafe = {};
+  for (const id of st.ids) {
+    if ((st.hands[id] || []).length !== 1) st.oneCardSafe[id] = false;
+    else if (st.oneCardSafe[id] !== true) st.oneCardSafe[id] = false;
+  }
+  return st.oneCardSafe;
+}
+// 1장 남았는데 아직 “원카드!”를 안 외친 사람들
+export function oneCardUnsafeIds(st) {
+  syncOneCard(st);
+  return st.ids.filter((id) => (st.hands[id] || []).length === 1 && !st.oneCardSafe[id]);
 }
 
 function finish(st, winner) {
@@ -78,13 +95,15 @@ export default {
     '바닥의 카드와 같은 무늬 또는 같은 숫자를 내세요. (7과 공격 카드는 언제나 낼 수 있어요)',
     '2=+2장, A=+3장, 흑조커=+5장, 컬러조커=+7장 공격! 다음 사람이 공격 카드로 받아치거나 뽑아요.',
     '7=무늬 지정, J=다음 사람 건너뛰기, Q=방향 반전, K=한 번 더!',
-    '카드가 1장 남으면 “원카드!”를 외쳐야 해요. 안 외치고 넘기면 다음 사람이 잡아서 +2장!',
+    '카드가 1장 남으면 🚨 원카드! 버튼으로 바로 외치세요. 안 외치고 넘기면 다른 사람 누구나 🚨 원카드! 버튼으로 잡을 수 있고, 잡힌 사람은 카드 +1장 페널티!',
     '먼저 카드를 다 낸 사람이 1등! 우승 보너스 +3,000코인.',
   ],
 
   create(players, opts = {}) {
     const ids = players.map((p) => p.id);
     const n = ids.length;
+    const hasStart = Number.isInteger(opts.startSeat) && opts.startSeat >= 0 && opts.startSeat < n;
+    const startIdx = hasStart ? opts.startSeat : 0;
     const deck = shuffle(deck54());
     const hands = Object.fromEntries(ids.map((id) => [id, []]));
     const handSize = n >= 5 ? 6 : 7;
@@ -93,11 +112,13 @@ export default {
     const st = {
       phase: 'play', players, ids, names: Object.fromEntries(players.map((p) => [p.id, p.name])),
       hands, deck, discard: [top], suitOverride: null,
-      pendingAttack: 0, dir: 1, curIdx: 0, nextIdx: 1 % n, suitBy: null, declarer: null,
+      pendingAttack: 0, dir: 1, curIdx: startIdx, nextIdx: (startIdx + 1) % n, suitBy: null, declarer: null,
+      oneCardSafe: Object.fromEntries(ids.map((id) => [id, false])),
+      starterId: ids[startIdx], starterFromWinner: hasStart,
       lastPlay: null, log: [], result: null, round: opts.round || 0, handSize,
     };
     st.log.push({ t: `${n}명 원카드 시작! 각자 ${handSize}장씩 나눴어요.`, k: 'info' });
-    st.log.push({ t: `${st.names[ids[0]]} 님부터 시작!`, k: 'info' });
+    st.log.push({ t: `${st.names[ids[startIdx]]} 님부터 시작!${hasStart ? ' (전 판 승자)' : ''}`, k: 'info' });
     return st;
   },
 
@@ -115,35 +136,31 @@ export default {
     const ci = st.curIdx;
     const nm = st.names[pid];
 
+    // ---- 🚨 원카드! (차례와 상관없이 누구나) ----
+    // (1) 내가 1장인데 아직 안 외쳤으면 → 내가 외쳐서 보호(safe)
+    // (2) 다른 사람 중 1장이고 안 외친 사람이 있으면 → 잡아서 그 사람에게 카드 +1장 페널티!
+    if (a && a.type === 'onecard') {
+      syncOneCard(st);
+      if ((st.hands[pid] || []).length === 1 && !st.oneCardSafe[pid]) {
+        st.oneCardSafe[pid] = true;
+        st.log.push({ t: `${nm} 님: “원카드!” 📣`, k: 'good' });
+        return { ok: true };
+      }
+      const unsafe = oneCardUnsafeIds(st).filter((id) => id !== pid);
+      let target = a.target && unsafe.includes(a.target) ? a.target : unsafe[0];
+      if (!target) return { ok: false, error: '지금 원카드를 잡을 사람이 없어요.' };
+      const got = drawCards(st, target, 1);
+      st.log.push({ t: `🚨 ${nm} 님이 ${st.names[target]} 님 원카드 잡았어요! (+${got}장)`, k: 'bonus' });
+      return { ok: true };
+    }
+
     if (st.phase === 'suit') {
       if (pid !== st.suitBy) return { ok: false, error: '무늬를 고르는 차례가 아니에요.' };
       if (!SUIT_LIST.includes(a.suit)) return { ok: false, error: '무늬를 골라 주세요.' };
       st.suitOverride = a.suit;
       st.log.push({ t: `${nm} 님이 7을 내고 무늬를 ${SUITS[a.suit].sym}${SUITS[a.suit].name}(으)로 바꿨어요!`, k: 'good' });
       st.suitBy = null;
-      if (st.hands[pid].length === 1) { st.phase = 'declare'; st.declarer = pid; }
-      else { st.curIdx = st.nextIdx; st.phase = 'play'; }
-      return { ok: true };
-    }
-    if (st.phase === 'declare') {
-      if (pid !== st.declarer) return { ok: false, error: '차례가 아니에요.' };
-      if (a.type === 'declare') {
-        st.log.push({ t: `${nm}: “원카드!” 📣`, k: 'good' });
-        st.declarer = null; st.curIdx = st.nextIdx; st.phase = 'play';
-      } else if (a.type === 'silent') {
-        st.phase = 'catch'; // 다음 사람이 잡을 기회
-      } else return { ok: false };
-      return { ok: true };
-    }
-    if (st.phase === 'catch') {
-      if (pid !== st.ids[st.nextIdx]) return { ok: false, error: '차례가 아니에요.' };
-      if (a.type === 'catch') {
-        const got = drawCards(st, st.declarer, 2);
-        st.log.push({ t: `🚨 ${nm} 님이 ${st.names[st.declarer]} 님의 원카드를 잡았다! +${got}장`, k: 'bonus' });
-      } else if (a.type === 'pass') {
-        st.log.push({ t: `${nm} 님이 그냥 넘어갔어요.`, k: 'info' });
-      } else return { ok: false };
-      st.declarer = null; st.curIdx = st.nextIdx; st.phase = 'play';
+      st.curIdx = st.nextIdx; st.phase = 'play';
       return { ok: true };
     }
 
@@ -175,6 +192,7 @@ export default {
       hand.splice(hi, 1);
       st.discard.push(cardId);
       st.suitOverride = null;   // 새 카드를 내면 이전 7의 지정 무늬는 끝나고 새 바닥 카드를 따라간다
+      syncOneCard(st);          // 1장이 되면 oneCardSafe[pid] = false (아직 “원카드!” 안 외침) — 0장·2장 이상은 항상 초기화
       const card = getCard(cardId);
       st.lastPlay = { by: pid, card: cardId, atk };
 
@@ -205,7 +223,6 @@ export default {
 
       if (hand.length === 0) { finish(st, pid); return { ok: true }; }
       if (card.r === 7) { st.phase = 'suit'; st.suitBy = pid; return { ok: true }; }
-      if (hand.length === 1) { st.phase = 'declare'; st.declarer = pid; return { ok: true }; }
       st.curIdx = next;
       return { ok: true };
     }
@@ -216,14 +233,19 @@ export default {
     if (st.phase === 'done') return null;
     const cur = this.actorId(st);
     const hand = st.hands[cur] || [];
+    // 봇도 원카드를 잊거나(다른 사람이 잡을 틈) 자기 차례에 늦게 외친다
+    syncOneCard(st);
+    if (hand.length === 1 && !st.oneCardSafe[cur]) return { type: 'onecard' };
+    if (st.phase === 'play') {
+      const unsafe = oneCardUnsafeIds(st).filter((id) => id !== cur);
+      if (unsafe.length && Math.random() < 0.6) return { type: 'onecard', target: unsafe[0] };
+    }
     if (st.phase === 'suit') {
       const cnt = { S: 0, H: 0, D: 0, C: 0 };
       for (const c of hand) { const cc = getCard(c); if (cc.s) cnt[cc.s]++; }
       const best = SUIT_LIST.slice().sort((a, b) => cnt[b] - cnt[a])[0];
       return { type: 'suit', suit: best };
     }
-    if (st.phase === 'declare') return { type: Math.random() < 0.85 ? 'declare' : 'silent' };
-    if (st.phase === 'catch') return { type: Math.random() < 0.7 ? 'catch' : 'pass' };
 
     if (st.pendingAttack > 0) {
       const counters = hand.filter((c) => attackVal(c) > 0);
@@ -254,6 +276,8 @@ export default {
   view(st, viewerId) {
     const counts = Object.fromEntries(st.ids.map((id) => [id, st.hands[id].length]));
     const top = topId(st);
+    syncOneCard(st);
+    const unsafe = oneCardUnsafeIds(st);
     return {
       phase: st.phase, players: st.players, me: viewerId,
       actorId: this.actorId(st), curId: st.ids[st.curIdx], nextId: st.ids[st.nextIdx],
@@ -262,6 +286,9 @@ export default {
       top, topName: cardName(top), deckCount: st.deck.length, discardTop3: st.discard.slice(-3),
       myHand: viewerId && st.hands[viewerId] ? st.hands[viewerId].slice() : [],
       counts, declarer: st.declarer, suitBy: st.suitBy, nextIsMe: viewerId === st.ids[st.nextIdx],
+      oneCardSafe: { ...st.oneCardSafe }, oneUnsafeIds: unsafe,
+      canCallOneCard: !!(viewerId && st.hands[viewerId] && st.hands[viewerId].length === 1 && !st.oneCardSafe[viewerId]),
+      canCatchIds: viewerId ? unsafe.filter((id) => id !== viewerId) : [],
       lastPlay: st.lastPlay, log: st.log.slice(-24), result: st.result,
       playable: viewerId && st.hands[viewerId] && st.phase === 'play' && this.actorId(st) === viewerId
         ? st.hands[viewerId].filter((c) => (st.pendingAttack > 0 ? attackVal(c) > 0 : isPlayable(st, c))) : [],
@@ -275,10 +302,11 @@ export default {
     const myTurn = view.actorId === me;
     const chips = view.players.map((p) => {
       const on = p.id === view.actorId;
+      const unsafe = (view.oneUnsafeIds || []).includes(p.id);
       return `<div class="pchip ${on ? 'on' : ''} ${p.id === me ? 'me' : ''}">
         <span class="pav">${esc(p.emoji)}</span><span class="pname">${esc(p.name)}</span>
         <span class="ppts">🎴 ${view.counts[p.id] ?? 0}</span>
-        ${view.counts[p.id] === 1 ? '<span class="mini-tag warn">원카드!</span>' : ''}
+        ${view.counts[p.id] === 1 ? (unsafe ? '<span class="mini-tag warn oc-unsafe-tag">🚨 원카드!</span>' : '<span class="mini-tag me">✅ 원카드</span>') : ''}
       </div>`;
     }).join('');
 
@@ -298,18 +326,6 @@ export default {
         <div class="btn-row">${SUIT_LIST.map((s) => `<button class="btn btn-suit" data-act='${esc(JSON.stringify({ type: 'suit', suit: s }))}'>${SUITS[s].sym} ${SUITS[s].name}</button>`).join('')}</div>`;
     } else if (view.phase === 'suit') {
       bar = `<div class="turn-line">⏳ ${esc(nameOf(view.suitBy))} 님이 무늬를 고르는 중…</div>`;
-    } else if (view.phase === 'declare' && myTurn) {
-      bar = `<div class="action-note">카드가 1장 남았어요! 빨리 외치세요 📣</div>
-        <div class="btn-row"><button class="btn btn-primary big" data-act='${esc(JSON.stringify({ type: 'declare' }))}'>원카드! 외치기</button>
-        <button class="btn btn-ghost" data-act='${esc(JSON.stringify({ type: 'silent' }))}'>몰래 넘기기</button></div>`;
-    } else if (view.phase === 'declare') {
-      bar = `<div class="turn-line">⏳ ${esc(nameOf(view.declarer))} 님이 카드 정리 중…</div>`;
-    } else if (view.phase === 'catch' && myTurn) {
-      bar = `<div class="action-note">👀 ${esc(nameOf(view.declarer))} 님이 “원카드”를 안 외쳤어요! 잡을까요?</div>
-        <div class="btn-row"><button class="btn btn-peach big" data-act='${esc(JSON.stringify({ type: 'catch' }))}'>🚨 잡기! (+2장)</button>
-        <button class="btn btn-ghost" data-act='${esc(JSON.stringify({ type: 'pass' }))}'>그냥 넘어가기</button></div>`;
-    } else if (view.phase === 'catch') {
-      bar = `<div class="turn-line">⏳ ${esc(nameOf(view.actorId))} 님 차례…</div>`;
     } else if (myTurn) {
       const cnt = view.pendingAttack > 0 ? view.pendingAttack : 1;
       const canPlay = view.playable.length > 0;
@@ -318,6 +334,13 @@ export default {
     } else {
       bar = `<div class="turn-line">⏳ ${esc(nameOf(view.actorId))} 님 차례를 기다리는 중…</div>`;
     }
+
+    // 🚨 원카드! — 1장 남기고 안 외친 사람이 있으면 누구나 누를 수 있는 펄스 버튼
+    const hasOneCall = view.phase !== 'done' && (view.canCallOneCard || (view.canCatchIds && view.canCatchIds.length));
+    const oneCallBar = hasOneCall ? `<div class="oc-onecard-bar">
+      ${view.canCallOneCard ? `<button class="btn btn-primary big oc-onecard-btn" data-act='${esc(JSON.stringify({ type: 'onecard' }))}'>🚨 원카드! (내가 외치기)</button>` : ''}
+      ${(view.canCatchIds || []).map((id) => `<button class="btn btn-peach big oc-onecard-btn catch" data-act='${esc(JSON.stringify({ type: 'onecard', target: id }))}'>🚨 ${esc(nameOf(id))} 원카드! 잡기 (+1장)</button>`).join('')}
+    </div>` : '';
 
     root.innerHTML = `
       <div class="game-board oc-board">
@@ -337,6 +360,7 @@ export default {
             ${view.pendingAttack > 0 ? `<div class="attack-pill">💥 공격 +${view.pendingAttack}장</div>` : ''}
           </div>
         </div>
+        ${oneCallBar}
         ${bar}
         <div class="myhand-wrap">
           <div class="hand-label">내 손패 (${(view.myHand || []).length}장)</div>

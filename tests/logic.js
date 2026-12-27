@@ -2,13 +2,18 @@
 // tests/logic.html 에서 import 되고, 결과를 window.__testResult 로 공개한다.
 import { evalSeotda, judgeSeotda, seotdaLabel } from '../src/games/seotda.js';
 import { evaluate7, compareEval } from '../src/games/holdem.js';
-import { scoreHwatu, GOSTOP_DEFAULTS } from '../src/games/gostop.js';
+import { scoreHwatu, bisangOf, stealPiFromAll, GOSTOP_DEFAULTS } from '../src/games/gostop.js';
+import { classifyMeld, canAttachTo, handSum, hulaPoint, findMeldInHand, HULA_STOP_MAX } from '../src/games/hula.js';
+import { omokWinLine, wouldFoul33, OMOK_SIZE } from '../src/games/omok.js';
+import { axLegalMoves, axApplyMove, axPickOrigin, axNeighbors, AX_N } from '../src/games/ataxx.js';
+import { betControlsHtml, QUICK_RAISES } from '../src/betting.js';
 import { GAMES, GAME_BY_ID } from '../src/games/index.js';
 import * as wallet from '../src/wallet.js';
 import { qrMatrix } from '../src/qr.js';
 import { HWATU, BONUS_CARDS, BONUS_IDS, goStopDeck, fullDeck48, fullDeck51, seotdaDeck20, getHwatu, isBonusCard, hwatuSVG, hwatuBackSVG } from '../src/hwatu.js';
 import { deck52, deck54, getCard, cardSVG, SUITS, RANK_LABEL } from '../src/cards.js';
-import { isPlayable, requiredSuit } from '../src/games/onecard.js';
+import { isPlayable, requiredSuit, attackVal, syncOneCard } from '../src/games/onecard.js';
+import { isOpenCard } from '../src/games/sevenpoker.js';
 
 const results = [];
 let failed = 0;
@@ -830,6 +835,862 @@ function eq(name, a, b) { check(name, a === b, `got ${JSON.stringify(a)} expecte
   }
 }
 
+// ---------- 3-3. 고스톱 v4: 비상 · 보너스 피 뺏기 · 국진 1회 변경 · 4~6인 광팔기 관전 · 선(승자 시작) · 배너/외침 ----------
+{
+  const gs = GAME_BY_ID.gostop;
+  const mkP = (n) => Array.from({ length: n }, (_, i) => ({ id: 'p' + (i + 1), name: '플레이어' + (i + 1), emoji: '🙂' }));
+  const bal = (players) => Object.fromEntries(players.map((p) => [p.id, 100000]));
+  function withRng(seed, fn) {
+    const orig = Math.random; let x = seed >>> 0;
+    Math.random = () => { x = (x * 1664525 + 1013904223) >>> 0; return x / 4294967296; };
+    try { return fn(); } finally { Math.random = orig; }
+  }
+  function fresh(players, opts = {}) {
+    for (let seed = 1; seed < 800; seed++) {
+      const st = withRng(seed, () => gs.create(players, { balances: bal(players), ...opts }));
+      if (st.phase === 'play') return st;
+    }
+    throw new Error('fresh: no play state');
+  }
+  function allCards(st) {
+    const all = [];
+    for (const id of st.ids) all.push(...st.hands[id]);
+    all.push(...st.floor, ...st.deck);
+    for (const id of st.ids) all.push(...st.taken[id]);
+    if (st.phase === 'pick' && st.pick) all.push(st.pick.source === 'hand' ? st.pick.handCard : st.pick.drawCard);
+    return all;
+  }
+  function conserved(st) {
+    const all = allCards(st); const seen = new Set(all);
+    const want = 48 + st.opts.bonusCount;
+    const mc = {}; let bonusN = 0;
+    for (const c of seen) { const m = getHwatu(c).m; if (m >= 1 && m <= 12) mc[m] = (mc[m] || 0) + 1; else bonusN++; }
+    let monthOk = true;
+    for (let m = 1; m <= 12; m++) if (mc[m] !== 4) monthOk = false;
+    return { ok: all.length === want && seen.size === want && monthOk && bonusN === st.opts.bonusCount, total: all.length, want, dup: all.length - seen.size, monthOk, bonusN };
+  }
+  function arrange(st, spec) {
+    const ids = st.ids;
+    const handN = ids.length === 2 ? 10 : 7;
+    const taken = Object.fromEntries(ids.map((id) => [id, ((spec.taken && spec.taken[id]) || []).slice()]));
+    const floor = (spec.floor || []).slice();
+    const deckTop = (spec.deckTop || []).slice();
+    const handSpec = spec.hand || {};
+    const allSpec = [...Object.values(taken).flat(), ...floor, ...deckTop, ...Object.values(handSpec).flat()];
+    if (new Set(allSpec).size !== allSpec.length) return false;
+    const used = new Set(allSpec);
+    const pool = goStopDeck(st.opts.bonusCount).filter((c) => !used.has(c));
+    const hands = {}; let pi = 0;
+    for (const id of ids) {
+      const pres = (handSpec[id] || []).slice();
+      const want = (spec.handSize && spec.handSize[id] != null) ? spec.handSize[id] : handN;
+      if (pres.length > want) return false;
+      while (pres.length < want) pres.push(pool[pi++]);
+      hands[id] = pres;
+    }
+    if (pi > pool.length) return false;
+    st.hands = hands; st.floor = floor;
+    st.taken = Object.fromEntries(ids.map((id) => [id, taken[id]]));
+    st.deck = [...pool.slice(pi), ...deckTop.slice().reverse()];
+    st.phase = 'play'; st.goStop = null; st.pick = null; st.banner = null;
+    st.turnIdx = ids.indexOf(spec.turnPid || ids[0]);
+    return conserved(st).ok;
+  }
+
+  // --- 비상 알림 (bisangOf 순수 함수) ---
+  {
+    const has = (own, dead, label) => bisangOf(own, dead).includes(label);
+    check('비상: 홍단 2장(1-1·2-1) + 3-1 살아 있음 → 홍단비상', has(['1-1', '2-1'], [], '홍단비상'));
+    check('비상: 홍단 2장이지만 3-1을 상대가 먹어 죽음 → 홍단비상 아님', !has(['1-1', '2-1'], ['3-1'], '홍단비상'));
+    check('비상: 청단 2장(6-1·9-1) → 청단비상 (10-1 생존) / 10-1 죽으면 아님', has(['6-1', '9-1'], [], '청단비상') && !has(['6-1', '9-1'], ['10-1'], '청단비상'));
+    check('비상: 초단 2장(4-1·7-1) → 초단비상 / 5-1 죽으면 아님', has(['4-1', '7-1'], [], '초단비상') && !has(['4-1', '7-1'], ['5-1'], '초단비상'));
+    check('비상: 고도리 2장(2-0·8-1) → 고도리비상 / 4-0 죽으면 아님', has(['2-0', '8-1'], [], '고도리비상') && !has(['2-0', '8-1'], ['4-0'], '고도리비상'));
+    check('비상: 광 2장 + 남은 광 생존 → 광비상 / 남은 광 전부 죽으면 아님', has(['1-0', '3-0'], [], '광비상') && !has(['1-0', '3-0'], ['8-0', '11-0', '12-0'], '광비상'));
+    check('비상: 광 1장이면 아님 · 4광+5번째 생존 → 광비상(오광 가능) · 5광 완성 → 아님', !has(['1-0'], [], '광비상') && has(['1-0', '3-0', '8-0', '11-0'], [], '광비상') && !has(['1-0', '3-0', '8-0', '11-0', '12-0'], [], '광비상'));
+    check('비상: 3장 다 먹었거나 1장만 먹으면 비상 아님', bisangOf(['1-1', '2-1', '3-1'], []).length === 0 && bisangOf(['1-1'], []).length === 0);
+  }
+  // --- 비상 상태: 새로 생길 때만 flash/배너/사이렌/외침 ---
+  {
+    const st = fresh(mkP(2), { unit: 100 });
+    const ok = arrange(st, {
+      taken: { p1: ['1-1'], p2: [] },
+      floor: ['2-1', '4-2', '5-2', '6-2', '9-2', '10-2', '11-2', '12-2'],
+      hand: { p1: ['2-2'] },
+      deckTop: ['7-2'],
+    });
+    const r = gs.action(st, 'p1', { type: 'play', card: '2-2' });
+    const v = gs.view(st, 'p1');
+    check('비상(상태): 2번째 홍단(2-1)을 먹는 순간 → bisang.p1에 홍단비상 · flash · 배너 · 사이렌/외침',
+      ok && r.ok === true && (st.bisang.p1 || []).includes('홍단비상') && st.bisangFlash.some((f) => f.pid === 'p1' && f.label === '홍단비상')
+      && v.bisang.p1.includes('홍단비상') && st.banner && st.banner.kind === 'bisang' && st.banner.text.includes('홍단비상')
+      && st.sfx.ev.some((e) => e[0] === 'bisang') && st.sfx.ev.some((e) => e[0] === 'say' && e[2] === '홍단 비상!'),
+      JSON.stringify({ b: st.bisang, flash: st.bisangFlash, banner: st.banner, sfx: st.sfx.ev }));
+    const oppCard = st.hands.p2.find((c) => !isBonusCard(c));
+    gs.action(st, 'p2', { type: 'play', card: oppCard });
+    check('비상(상태): 이미 알린 비상은 다시 flash/사이렌/배너 없음', (st.bisangFlash || []).length === 0 && !(st.sfx.ev || []).some((e) => e[0] === 'bisang') && !(st.banner && st.banner.kind === 'bisang'),
+      JSON.stringify({ flash: st.bisangFlash, banner: st.banner, sfx: st.sfx.ev }));
+  }
+
+  // --- 보너스 패(쌍피): 다른 모든 참가자에게서 피 1장씩 뺏어오기 ---
+  {
+    // (a) 손패 보너스: 모든 상대에게서 피 1장씩 (일반 피 우선, 없으면 non-bonus 쌍피, 보너스는 안 뺏음, 0장이면 건너뜀)
+    const st = fresh(mkP(3), { unit: 100 });
+    const ok = arrange(st, {
+      taken: { p1: [], p2: ['4-2', '11-1'], p3: ['b-1'] },
+      floor: ['2-2', '3-2', '5-2', '6-2', '9-2', '10-2'],
+      hand: { p1: ['b-0'] },
+      deckTop: ['8-2'],
+    });
+    const r = gs.action(st, 'p1', { type: 'play', card: 'b-0' });
+    check('보너스(손패): 상대 전원에게서 피 1장씩 — p2는 일반 피(4-2) 먼저 · p3는 보너스뿐이라 건너뜀 · 2피+1피 = 3피 · 카드 불변식',
+      ok && r.ok === true && st.taken.p1.includes('b-0') && st.taken.p1.includes('4-2') && !st.taken.p2.includes('4-2') && st.taken.p2.includes('11-1')
+      && st.taken.p3.includes('b-1') && !st.taken.p1.includes('b-1') && scoreHwatu(st.taken.p1).pi === 3
+      && st.phase === 'play' && gs.actorId(st) === 'p1' && (st.lastAction.events.join(' ')).includes('뺏어오기')
+      && st.log.some((l) => l.t.includes('뺏어오기')) && st.sfx.ev.some((e) => e[0] === 'steal') && conserved(st).ok,
+      JSON.stringify({ taken: st.taken, ev: st.lastAction.events, sfx: st.sfx.ev }));
+    // (b) 일반 피가 없으면 non-bonus 쌍피 1장을 뺏아온다
+    const st2 = fresh(mkP(2), { unit: 100 });
+    const ok2 = arrange(st2, {
+      taken: { p1: [], p2: ['11-1'] },
+      floor: ['2-2', '3-2', '4-2', '5-2', '6-2', '9-2', '10-2', '12-2'],
+      hand: { p1: ['b-1'] },
+      deckTop: ['8-2'],
+    });
+    gs.action(st2, 'p1', { type: 'play', card: 'b-1' });
+    check('보너스(손패): 상대에게 일반 피가 없으면 non-bonus 쌍피(11-1) 1장을 뺏아온다', ok2 && st2.taken.p1.includes('11-1') && st2.taken.p2.length === 0 && conserved(st2).ok, JSON.stringify(st2.taken));
+    // (c) 뒤집은 보너스
+    const st3 = fresh(mkP(3), { unit: 100 });
+    const ok3 = arrange(st3, {
+      taken: { p1: [], p2: ['4-3'], p3: ['5-3'] },
+      floor: ['2-2', '3-2', '5-2', '6-2', '9-2', '10-2'],
+      hand: { p1: ['2-3'] },
+      deckTop: ['b-2', '8-2'],
+    });
+    const r3 = gs.action(st3, 'p1', { type: 'play', card: '2-3' });
+    check('보너스(뒤집기): 뒤집힌 보너스로도 상대 전원에게서 피 1장씩(4-3·5-3) 뺏어옴 · 보너스 2피 + 뺏은 2피 + 낸 패로 먹은 2-2·2-3 2피 = 6피',
+      ok3 && r3.ok === true && st3.taken.p1.includes('b-2') && st3.taken.p1.includes('4-3') && st3.taken.p1.includes('5-3')
+      && !st3.taken.p2.includes('4-3') && !st3.taken.p3.includes('5-3') && scoreHwatu(st3.taken.p1).pi === 6
+      && st3.sfx.ev.some((e) => e[0] === 'steal') && (st3.lastAction.events.join(' ')).includes('뺏어오기') && conserved(st3).ok,
+      JSON.stringify({ taken: st3.taken, ev: st3.lastAction.events }));
+    // (d) 바닥 보너스: 선이 가져갈 때도 같은 뺏기 로직 · 실제 딜에서 바닥 보너스 판 확인
+    const st4 = fresh(mkP(3), { unit: 100 });
+    st4.taken.p2 = ['1-2']; st4.taken.p3 = ['11-2'];
+    const ev = [];
+    const got = stealPiFromAll(st4, st4.ids[0], ev, '🎁 바닥 보너스 효과', true);
+    check('보너스(바닥): 선이 바닥 보너스를 가져갈 때도 상대에 피가 있으면 다른 참가자 피 1장씩 뺏어오기',
+      got.length === 2 && st4.taken[st4.ids[0]].includes('1-2') && st4.taken[st4.ids[0]].includes('11-2') && st4.taken.p2.length === 0 && st4.taken.p3.length === 0 && ev.join(' ').includes('뺏어오기'),
+      JSON.stringify({ got, taken: st4.taken, ev }));
+    let foundBoardBonus = false, boardOk = true;
+    for (let seed = 1; seed < 300 && !foundBoardBonus; seed++) {
+      const players = mkP(2);
+      const stB = withRng(seed, () => gs.create(players, { balances: bal(players), bonusCount: 3 }));
+      if (stB.phase !== 'play') continue;
+      const sb = stB.taken[stB.ids[0]].filter(isBonusCard);
+      if (sb.length) { foundBoardBonus = true; boardOk = conserved(stB).ok && stB.log.some((l) => l.t.includes('바닥 보너스')); }
+    }
+    check('보너스(바닥): 바닥 보너스 판 — 선이 가져가고 51장 불변식 유지', foundBoardBonus && boardOk);
+  }
+
+  // --- 9월 국진(열끗 ⇄ 쌍피) 1회 변경 ---
+  {
+    const ninePi = ['1-2', '1-3', '2-2', '2-3', '3-2', '3-3', '4-2', '4-3', '5-2'];
+    const y = scoreHwatu(['9-0', ...ninePi.slice(0, 8)]);
+    const p = scoreHwatu(['9-0', ...ninePi.slice(0, 8)], 'ssangpi');
+    check('국진 점수(기본 열끗): 9-0 + 피 8장 → 열끗 1장 · 피 8 · 0점', y.yeol === 1 && y.pi === 8 && y.total === 0 && y.gukjinMode === 'yeol', JSON.stringify({ yeol: y.yeol, pi: y.pi, total: y.total }));
+    check('국진 점수(쌍피 변경): 9-0 + 피 8장 → 피 10장 = 1점 · 열끗 0 · 쌍피 1장 포함', p.yeol === 0 && p.pi === 10 && p.piPts === 1 && p.total === 1 && p.gukjinAsPi === true, JSON.stringify({ yeol: p.yeol, pi: p.pi, total: p.total }));
+    const y2 = scoreHwatu(['9-0', '5-0', '6-0', '7-0']);
+    const p2 = scoreHwatu(['9-0', '5-0', '6-0', '7-0'], 'ssangpi');
+    check('국진 점수: 열끗 4장 → 0점 / 쌍피 변경 시 열끗 3장 + 피 2점', y2.yeol === 4 && y2.pi === 0 && p2.yeol === 3 && p2.pi === 2, JSON.stringify({ y2: [y2.yeol, y2.pi], p2: [p2.yeol, p2.pi] }));
+    const seven = ['9-0', '2-0', '4-0', '5-0', '6-0', '7-0', '8-1'];
+    check('국진 점수: 열끗 7장(멍따) → 변경 시 열끗 6장(멍따 아님) + 피 2점', scoreHwatu(seven).yeol === 7 && scoreHwatu(seven, 'ssangpi').yeol === 6 && scoreHwatu(seven, 'ssangpi').pi === 2);
+
+    const st = fresh(mkP(3), { unit: 100 });
+    const ok = arrange(st, {
+      taken: { p1: ['9-0', ...ninePi], p2: [], p3: [] },
+      floor: ['6-2', '7-2', '10-2', '11-2', '12-2', '8-3'],
+      hand: { p1: ['6-3'] },
+      deckTop: ['12-3'],
+    });
+    const v0 = gs.view(st, 'p1');
+    check('국진(상태): 9-0 보유·내 차례 → canSwitchGukjin true · 기본 yeol · 0점', ok && v0.canSwitchGukjin === true && v0.gukjinMode.p1 === 'yeol' && v0.gukjinSwitched.p1 === false && v0.scores.p1.total === 0,
+      JSON.stringify({ ok, can: v0.canSwitchGukjin, mode: v0.gukjinMode, sc: v0.scores.p1 && v0.scores.p1.total }));
+    const r = gs.action(st, 'p1', { type: 'gukjin' });
+    const v1 = gs.view(st, 'p1');
+    check('국진(상태): 1회 변경 → ssangpi · switched=true · 점수 0→2점 · 로그/잠금',
+      r.ok === true && st.gukjinMode.p1 === 'ssangpi' && st.gukjinSwitched.p1 === true && v1.scores.p1.total === 2 && v1.scores.p1.pi === 11 && v1.scores.p1.yeol === 0
+      && v1.canSwitchGukjin === false && st.log.some((l) => l.t.includes('국진') && l.t.includes('쌍피')) && conserved(st).ok,
+      JSON.stringify({ res: r, mode: st.gukjinMode, sw: st.gukjinSwitched, sc: v1.scores.p1 }));
+    check('국진(상태): 두 번째 변경은 거부 (한 판에 1회)', gs.action(st, 'p1', { type: 'gukjin' }).ok === false && st.gukjinMode.p1 === 'ssangpi');
+    const stB = fresh(mkP(2), { unit: 100 });
+    arrange(stB, { taken: { p1: ['9-0', '1-2'], p2: [] }, floor: ['4-2', '5-2', '6-2', '9-2', '10-2', '11-2', '12-2', '3-3'], hand: { p1: ['4-3'] }, deckTop: ['7-2'] });
+    check('국진(상태): 9-0이 없는 상대·차례가 아닌 사람은 거부', gs.action(stB, 'p2', { type: 'gukjin' }).ok === false && stB.gukjinSwitched.p2 === false);
+    const st2 = fresh(mkP(3), { unit: 100 });
+    const ok2 = arrange(st2, {
+      taken: { p1: ['1-0', '3-0', '8-0', '9-0', ...ninePi] },
+      floor: ['7-2', '10-2', '11-2', '12-2', '8-3'],
+      hand: { p1: ['6-3'] }, handSize: { p1: 1 },
+      deckTop: ['9-3'],
+    });
+    gs.action(st2, 'p1', { type: 'gukjin' });
+    gs.action(st2, 'p1', { type: 'play', card: '6-3' });
+    check('국진(정산): 쌍피로 바꾸면 스톱 점수에 반영 (삼광 3 + 피 11장 2 = 5점) · result.winPoints 5',
+      ok2 && st2.phase === 'done' && st2.result && st2.result.reason === '스톱 승리' && st2.result.winPoints === 5 && st2.result.lines[0].includes('피 11장'),
+      JSON.stringify({ ok2, phase: st2.phase, wp: st2.result && st2.result.winPoints, lines: st2.result && st2.result.lines.slice(0, 2) }));
+    const st3 = fresh(mkP(2), { unit: 100 });
+    arrange(st3, {
+      taken: { p1: ['9-0', ...ninePi.slice(0, 8)], p2: [] },
+      floor: ['6-2', '7-2', '10-2', '11-2', '12-2', '8-3'],
+      hand: { p1: ['6-3'] }, handSize: { p1: 1 },
+      deckTop: ['12-3'],
+    });
+    const b1 = gs.bot(st3);
+    check('국진(봇): 쌍피로 바꾸면 점수가 더 높으면 {type:gukjin} 자동 선택', b1 && b1.type === 'gukjin', JSON.stringify(b1));
+    gs.action(st3, 'p1', b1);
+    const b2 = gs.bot(st3);
+    check('국진(봇): 변경 후에는 다시 gukjin을 내지 않고 카드를 낸다', b2 && b2.type === 'play' && st3.gukjinSwitched.p1 === true, JSON.stringify(b2));
+    const st4 = fresh(mkP(2), { unit: 100 });
+    arrange(st4, {
+      taken: { p1: ['9-0', '5-0', '6-0', '7-0', '10-0', '1-2', '1-3', '2-2', '2-3', '3-2', '3-3', '4-2'], p2: [] },
+      floor: ['6-2', '11-2', '12-2', '8-3', '4-3', '10-2', '11-3', '12-3'],
+      hand: { p1: ['6-3'] }, handSize: { p1: 1 },
+      deckTop: ['7-3'],
+    });
+    const b4 = gs.bot(st4);
+    check('국진(봇): 바꾸면 점수가 낮아지면 변경하지 않는다 (열끗 1점 유지)', b4 && b4.type !== 'gukjin' && scoreHwatu(st4.taken.p1).total === 1 && scoreHwatu(st4.taken.p1, 'ssangpi').total === 0,
+      JSON.stringify({ b4, sc: [scoreHwatu(st4.taken.p1).total, scoreHwatu(st4.taken.p1, 'ssangpi').total] }));
+  }
+
+  // --- 4~6인 광팔기 + 관전 모드 ---
+  {
+    for (const n of [4, 5, 6]) {
+      const players = mkP(n);
+      const st = withRng(11 + n, () => gs.create(players, { balances: bal(players), unit: 100 }));
+      const cv = conserved(st);
+      check(`광팔기 ${n}인: 진행자 3명(손패 7장·바닥 6장·덱 24장) + 관전 ${n - 3}명 · 51장 불변식 · 기준 3점`,
+        st.phase === 'play' && st.ids.length === 3 && st.spectatorIds.length === n - 3 && st.ids.every((id) => st.hands[id].length === 7) && st.floor.length === 6 && (st.deck.length + st.taken[st.ids[0]].filter(isBonusCard).length) === 24
+        && cv.ok && st.threshold === 3 && st.log.some((l) => l.t.includes('광팔기') && l.t.includes('관전')),
+        JSON.stringify({ phase: st.phase, ids: st.ids, spec: st.spectatorIds, deck: st.deck.length, cv, log0: st.log[0] }));
+      const sid = st.spectatorIds[0];
+      const vs = gs.view(st, sid);
+      const secretCard = st.hands[st.ids[0]].find((c) => !st.floor.includes(c) && !isBonusCard(c));
+      check(`광팔기 ${n}인: 관전자 뷰 — isSpectator · myHand 없음 · activeIds 3명 · actorId는 진행자 · 남의 손패 미노출`,
+        vs.isSpectator === true && vs.myHand.length === 0 && vs.activeIds.length === 3 && vs.actorId === st.ids[0] && vs.scores[sid] === undefined
+        && !secretCard || !JSON.stringify(vs).includes(`"${secretCard}"`),
+        JSON.stringify({ isSpec: vs.isSpectator, act: vs.actorId, leak: secretCard }));
+      const va = gs.view(st, st.ids[0]);
+      check(`광팔기 ${n}인: 진행자 뷰 — spectatorIds 표시 · 내 손패 7장 · isSpectator false`, va.spectatorIds.length === n - 3 && va.myHand.length === 7 && va.isSpectator === false);
+    }
+    const players4 = mkP(4);
+    const r0 = withRng(5, () => gs.create(players4, { balances: bal(players4), unit: 100, round: 0 }));
+    const r1 = withRng(5, () => gs.create(players4, { balances: bal(players4), unit: 100, round: 1 }));
+    const w2 = withRng(5, () => gs.create(players4, { balances: bal(players4), unit: 100, round: 1, startSeat: 2 }));
+    check('광팔기: 4인 — 라운드마다 진행자 3명이 돌아가고, startSeat(전 판 승자)면 그 사람부터 선',
+      r0.ids.join(',') === 'p1,p2,p3' && r1.ids.join(',') === 'p2,p3,p4' && r1.spectatorIds.join(',') === 'p1'
+      && w2.ids.join(',') === 'p3,p4,p1' && w2.spectatorIds.join(',') === 'p2' && w2.starterFromWinner === true && w2.starterId === 'p3'
+      && w2.log.some((l) => l.t.includes('선:') && l.t.includes('(전 판 승자)')), JSON.stringify({ r0: r0.ids, r1: r1.ids, w2: w2.ids }));
+    let feeOk = true, feeDetail = '', winSeen = 0, nagaSeen = 0;
+    for (let k = 0; k < 24; k++) {
+      const players = mkP(4);
+      const st = withRng(300 + k * 7, () => gs.create(players, { unit: 100, balances: bal(players), spectatorFee: 1000 }));
+      let steps = 0;
+      while (st.phase !== 'done' && steps < 4000) {
+        const pid = gs.actorId(st); const a = gs.bot(st);
+        const r = gs.action(st, pid, a);
+        if (!r || r.ok === false) { feeOk = false; feeDetail = `rejected ${k}: ${r && r.error}`; break; }
+        steps++;
+      }
+      if (!feeOk) break;
+      if (st.phase !== 'done' || !st.result) { feeOk = false; feeDetail = `미종료 ${k}`; break; }
+      const sum = Object.values(st.result.deltas).reduce((a, b) => a + b, 0);
+      if (sum !== 0) { feeOk = false; feeDetail = `zero-sum ${sum} k=${k}`; break; }
+      if (st.result.reason === '스톱 승리' || st.result.reason === '3뻑 승리' || st.result.reason === '대통령 승리') {
+        winSeen++;
+        if (st.result.deltas[st.spectatorIds[0]] !== -1000 || !st.result.lines.some((l) => l.includes('광팔기'))) { feeOk = false; feeDetail = `fee ${k} ${JSON.stringify(st.result.deltas)} ${st.result.reason}`; break; }
+      } else {
+        nagaSeen++;
+        if (st.result.deltas[st.spectatorIds[0]] !== 0) { feeOk = false; feeDetail = `nagari fee ${k} ${JSON.stringify(st.result.deltas)}`; break; }
+      }
+    }
+    check('광팔기: 승자로 끝나면 관전자 구경료 1,000코인 → 승자 (나가리는 0) · 전원 제로섬 · 24판', feeOk && winSeen + nagaSeen === 24 && winSeen > 0, `${feeDetail} win=${winSeen} naga=${nagaSeen}`);
+    let capOk = false, capDetail = '';
+    for (let k = 0; k < 30 && !capOk; k++) {
+      const players = mkP(4);
+      const st = withRng(700 + k * 11, () => gs.create(players, { unit: 100, balances: { p1: 100000, p2: 100000, p3: 100000, p4: 250 }, spectatorFee: 1000 }));
+      let steps = 0;
+      while (st.phase !== 'done' && steps < 4000) { const pid = gs.actorId(st); const r = gs.action(st, pid, gs.bot(st)); if (!r || r.ok === false) break; steps++; }
+      if (st.phase !== 'done') break;
+      if (st.result.winners[0]) { capOk = st.result.deltas.p4 === -250 && Object.values(st.result.deltas).reduce((a, b) => a + b, 0) === 0; capDetail = JSON.stringify(st.result.deltas); }
+    }
+    check('광팔기: 관전자 잔액이 구경료보다 적으면 잔액 한도까지만 (250코인) · 제로섬', capOk, capDetail);
+    let zeroOk = false;
+    for (let k = 0; k < 20 && !zeroOk; k++) {
+      const players = mkP(4);
+      const st = withRng(50 + k, () => gs.create(players, { unit: 100, balances: bal(players), spectatorFee: 0 }));
+      let steps = 0;
+      while (st.phase !== 'done' && steps < 4000) { const pid = gs.actorId(st); const r = gs.action(st, pid, gs.bot(st)); if (!r || r.ok === false) break; steps++; }
+      if (st.phase === 'done' && st.result.winners[0]) zeroOk = st.result.deltas.p4 === 0;
+    }
+    check('광팔기: 구경료 0코인 설정이면 관전자 정산 0', zeroOk);
+  }
+
+  // --- 선(전 판 승자) 시작 + 고/스톱/뻑/대통령 배너와 한국어 외침 ---
+  {
+    const p2 = mkP(2), p3 = mkP(3);
+    const s1 = withRng(3, () => gs.create(p2, { balances: bal(p2), startSeat: 1 }));
+    check('선(승자 시작): 2인 startSeat=1 → p2가 선(먼저 시작) · starterFromWinner · 로그에 (전 판 승자)',
+      s1.starterId === 'p2' && s1.ids[0] === 'p2' && s1.starterFromWinner === true && s1.turnIdx === 0
+      && s1.log.some((l) => l.t.includes('선:') && l.t.includes('플레이어2') && l.t.includes('(전 판 승자)'))
+      && gs.view(s1, 'p1').starterId === 'p2' && gs.view(s1, 'p1').starterFromWinner === true,
+      JSON.stringify({ ids: s1.ids, st: s1.starterId, log: s1.log.slice(-2) }));
+    const s2 = withRng(3, () => gs.create(p3, { balances: bal(p3), startSeat: 2 }));
+    check('선(승자 시작): 3인 startSeat=2 → p3 선 · 순서 p3→p1→p2', s2.ids.join(',') === 'p3,p1,p2' && s2.starterId === 'p3' && s2.starterFromWinner === true, JSON.stringify(s2.ids));
+    const s3 = withRng(3, () => gs.create(p2, { balances: bal(p2) }));
+    check('선: startSeat 없으면(나가리·무승부·첫 판) 기존처럼 첫 자리부터 · starterFromWinner false', s3.ids.join(',') === 'p1,p2' && s3.starterFromWinner === false);
+    const s4 = withRng(3, () => gs.create(p3, { balances: bal(p3), startSeat: 99 }));
+    check('선: 범위 밖 startSeat는 무시', s4.ids.join(',') === 'p1,p2,p3' && s4.starterFromWinner === false);
+
+    const st = fresh(p2, { unit: 100 });
+    arrange(st, { taken: { p1: ['1-0', '3-0', '8-0', '12-0', '1-1', '2-1'] }, floor: ['3-1', '2-2', '4-2', '5-2', '6-2', '9-2', '10-2', '11-2'], hand: { p1: ['3-2'] }, deckTop: ['7-2'] });
+    gs.action(st, 'p1', { type: 'play', card: '3-2' });
+    const rg = gs.action(st, 'p1', { type: 'go' });
+    const vb = gs.view(st, 'p2');
+    check('고 배너/외침: 1고 → 모두가 보는 배너 "원고!" + say "원고!" · go 소리',
+      rg.ok === true && st.gos.p1 === 1 && vb.banner && vb.banner.kind === 'go' && vb.banner.text.includes('원고!') && vb.banner.text.includes('(1고)') && vb.banner.text.includes('플레이어1')
+      && st.sfx.ev.some((e) => e[0] === 'go') && st.sfx.ev.some((e) => e[0] === 'say' && e[2] === '원고!'),
+      JSON.stringify({ banner: vb.banner, sfx: st.sfx.ev }));
+    st.phase = 'goStop'; st.goStop = { pid: 'p1', score: 9, isLast: false }; st.turnIdx = 0;
+    gs.action(st, 'p1', { type: 'go' });
+    const b2 = JSON.parse(JSON.stringify(st.banner));
+    st.phase = 'goStop'; st.goStop = { pid: 'p1', score: 10, isLast: false }; st.turnIdx = 0;
+    gs.action(st, 'p1', { type: 'go' });
+    check('고 배너/외침: 2고 "🔥🔥 투고! (2고)" · 3고 "💥💥💥 쓰리고! (3고 · ×2배)" + say',
+      b2.kind === 'go' && b2.text.includes('투고!') && b2.text.includes('(2고)') && st.banner && st.banner.text.includes('쓰리고!') && st.banner.text.includes('(3고 · ×2배)')
+      && st.sfx.ev.some((e) => e[0] === 'say' && e[2] === '쓰리고!'),
+      JSON.stringify({ b2, b3: st.banner, sfx: st.sfx.ev }));
+    st.phase = 'goStop'; st.goStop = { pid: 'p1', score: 10, isLast: false }; st.turnIdx = 0;
+    const rs = gs.action(st, 'p1', { type: 'stop' });
+    check('스톱 배너/외침: "🛑 …님 스톱!" + say "스톱!" · stop 소리 · 정산',
+      rs.ok === true && st.phase === 'done' && st.banner && st.banner.kind === 'stop' && st.banner.text.includes('스톱!')
+      && st.sfx.ev.some((e) => e[0] === 'stop') && st.sfx.ev.some((e) => e[0] === 'say' && e[2] === '스톱!'),
+      JSON.stringify({ banner: st.banner, sfx: st.sfx.ev }));
+    const sp = fresh(p2, { unit: 100 });
+    {
+      const month = 2; const m = (k) => `${month}-${k}`;
+      const used = new Set([m(0), m(1), m(2), m(3)]);
+      const pool = fullDeck48().filter((c) => !used.has(c));
+      let idx = 0; const takeN = (k) => pool.slice(idx, idx += k);
+      const floor = [m(1), ...takeN(7)];
+      const hands = { p1: takeN(10), p2: takeN(10) };
+      hands.p1[9] = m(3); hands.p2[9] = m(2);
+      arrange(sp, { hands, floor, deckTop: [m(0)] });
+    }
+    gs.action(sp, 'p1', { type: 'play', card: '2-3' });
+    check('뻑 배너/외침: 첫뻑 → "🔥 …님 첫뻑!" 배너 + say "첫뻑!"',
+      sp.banner && sp.banner.kind === 'ppeok1' && sp.banner.text.includes('첫뻑!') && sp.sfx.ev.some((e) => e[0] === 'say' && e[2] === '첫뻑!') && sp.sfx.ev.some((e) => e[0] === 'ppeok'),
+      JSON.stringify({ banner: sp.banner, sfx: sp.sfx.ev }));
+    let pres = null;
+    for (let seed = 1; seed <= 4000 && !pres; seed++) {
+      const players = mkP(2);
+      const stx = withRng(seed, () => gs.create(players, { balances: bal(players) }));
+      if (stx.result && stx.result.reason === '대통령 승리') pres = stx;
+    }
+    check('대통령 배너/외침: 대통령 승리 → "👑 …님 대통령!" 배너 + say "대통령!"',
+      !!pres && pres.banner && pres.banner.kind === 'president' && pres.banner.text.includes('대통령!') && pres.sfx.ev.some((e) => e[0] === 'say' && e[2] === '대통령!'),
+      JSON.stringify(pres && { b: pres.banner, sfx: pres.sfx.ev }));
+  }
+
+  // --- 🔒 4~6인 광팔기 무작위 봇 대전 120판: 매 수 불변식 + 제로섬 + 관전자 정산 누락 없음 ---
+  {
+    let ok4 = true, err4 = '', games4 = 0;
+    for (const n of [4, 5, 6]) {
+      const times = n === 4 ? 50 : n === 5 ? 40 : 30;
+      for (let k = 0; k < times; k++) {
+        const players = mkP(n);
+        const st = withRng(9000 + k * 17 + n * 5, () => gs.create(players, { unit: 100, balances: bal(players), round: k % 3 }));
+        let iv = conserved(st);
+        if (!iv.ok) { ok4 = false; err4 = `init n=${n} k=${k} ${JSON.stringify(iv)}`; break; }
+        let steps = 0;
+        while (st.phase !== 'done' && steps < 4000) {
+          const pid = gs.actorId(st); const a = gs.bot(st);
+          if (!a) { ok4 = false; err4 = `bot null n=${n} k=${k} phase=${st.phase}`; break; }
+          const r = gs.action(st, pid, a);
+          if (!r || r.ok === false) { ok4 = false; err4 = `rejected n=${n} k=${k} step=${steps}: ${r && r.error}`; break; }
+          iv = conserved(st);
+          if (!iv.ok) { ok4 = false; err4 = `n=${n} k=${k} step=${steps} ${JSON.stringify(iv)}`; break; }
+          steps++;
+        }
+        if (!ok4) break;
+        if (st.phase !== 'done' || !st.result) { ok4 = false; err4 = `미종료 n=${n} k=${k}`; break; }
+        const sum = Object.values(st.result.deltas).reduce((a, b) => a + b, 0);
+        if (sum !== 0) { ok4 = false; err4 = `제로섬 위반 n=${n} k=${k} sum=${sum}`; break; }
+        if (st.result.deltas[st.spectatorIds[0]] === undefined) { ok4 = false; err4 = `관전자 delta 누락 n=${n} k=${k}`; break; }
+        games4++;
+      }
+      if (!ok4) break;
+    }
+    check('🔒 고스톱 4~6인 광팔기 봇 대전 120판 — 51장 불변식(중복 0·48+보너스·월 4장) + 제로섬 + 관전자 정산', ok4 && games4 === 120, `${err4} games=${games4}`);
+  }
+}
+
+// ---------- 3-4. 새 게임 4종: 훌라 · 세븐포커 · 오목 · 세균전 + 베팅 UX + 원카드! + 선(승자 시작) ----------
+{
+  // ==== 훌라 ====
+  {
+    const hu = GAME_BY_ID.hula;
+    const set3 = classifyMeld(['7S', '7H', '7D']);
+    check('훌라: 같은 숫자 3장 = 세트', !!set3 && set3.type === 'set' && set3.rank === 7, JSON.stringify(set3));
+    check('훌라: 같은 숫자 4장 = 세트 / 5장은 불가', !!classifyMeld(['7S', '7H', '7D', '7C']) && classifyMeld(['7S', '7H', '7D', '7C', '7C']) === null);
+    check('훌라: 같은 무늬 연속 3장 = 런 (♥10-J-Q) · Q-K-A 허용 · A-2-3 불가', !!classifyMeld(['10H', 'JH', 'QH']) && classifyMeld(['10H', 'JH', 'QH']).type === 'run' && !!classifyMeld(['QH', 'KH', 'AH']) && classifyMeld(['AH', '2H', '3H']) === null);
+    check('훌라: 무늬 섞이거나 숫자 건너뛰면 멜드 불가', classifyMeld(['5H', '6H', '7S']) === null && classifyMeld(['5H', '6H', '8H']) === null && classifyMeld(['5H', '6H']) === null);
+    const mRun = { type: 'run', suit: 'H', low: 5, high: 7, cards: ['5H', '6H', '7H'] };
+    const mSet = { type: 'set', cards: ['7S', '7H', '7D'] };
+    check('훌라: 붙이기 — 런 양 끝(♥4·♥8)만 가능(♥9·♦8 불가) / 세트(3장)에 같은 숫자 가능(4장이면 불가)', canAttachTo(mRun, '4H') && canAttachTo(mRun, '8H') && !canAttachTo(mRun, '9H') && !canAttachTo(mRun, '8D') && canAttachTo(mSet, '7C') && !canAttachTo({ ...mSet, cards: ['7S', '7H', '7D', '7C'] }, '7C'));
+    eq('훌라: 카드 점수 A=1·K=13·Q=12·J=11·10', [hulaPoint('AS'), hulaPoint('KS'), hulaPoint('QH'), hulaPoint('JD'), hulaPoint('10C')].join(','), '1,13,12,11,10');
+    check('훌라: findMeldInHand — 7 트리플을 찾아낸다', (findMeldInHand(['7S', '7H', '7D', '2C', '5H']) || []).length === 3);
+
+    const players = makePlayers(2);
+    const bal = balancesFor(players, 100000);
+    const mk = (handsSpec, discardTop, drawCard) => {
+      const st = hu.create(players, { unit: 10, balances: bal, round: 0 });
+      const allIds = [...deck52()];
+      const h1 = handsSpec.p1; const h2 = handsSpec.p2;
+      let rest = allIds.filter((c) => !h1.includes(c) && !h2.includes(c) && c !== discardTop && c !== drawCard);
+      const top = discardTop || rest.pop();
+      st.hands = { p1: h1.slice(), p2: h2.slice() };
+      st.discard = [top];
+      st.deck = drawCard ? [...rest, drawCard] : rest;
+      st.melds = []; st.meldSeq = 0; st.turnIdx = 0; st.phase = 'draw'; st.sel = {}; st.turnCount = 0; st.result = null;
+      st.startBalances = { p1: 100000, p2: 100000 };
+      return st;
+    };
+    const total52 = (st) => st.ids.reduce((a, id) => a + st.hands[id].length, 0) + st.deck.length + st.discard.length + st.melds.reduce((a, m) => a + m.cards.length, 0);
+
+    let st = mk({ p1: ['7S', '7H', '7D', '2C', '5H', '6H', '9D'], p2: ['3S', '3H', '3C', '4D', '8H', '9H', 'KH'] });
+    const vOpp = hu.view(st, 'p1');
+    check('훌라(뷰 살균): 상대 손패 미노출 · 내 손패 7장만', vOpp.myHand.length === 7 && !st.hands.p2.some((c) => JSON.stringify(vOpp).includes(`"${c}"`)));
+    check('훌라: 덱에서 1장 뽑기 → phase action · 손패 8장 · 52장 보존', hu.action(st, 'p1', { type: 'draw', from: 'deck' }).ok === true && st.phase === 'action' && st.hands.p1.length === 8 && total52(st) === 52, JSON.stringify({ ph: st.phase, n: st.hands.p1.length }));
+    hu.action(st, 'p1', { type: 'select', card: '7S' }); hu.action(st, 'p1', { type: 'select', card: '7H' }); hu.action(st, 'p1', { type: 'select', card: '7D' });
+    check('훌라: 카드 3장 선택 후 멜드 내기 → 세트 멜드 1개 · 손패 5장 · 52장 보존', hu.action(st, 'p1', { type: 'meld' }).ok === true && st.melds.length === 1 && st.melds[0].type === 'set' && st.hands.p1.length === 5 && total52(st) === 52, JSON.stringify(st.melds));
+    check('훌라: 멜드에 붙일 수 없는 카드는 거부', hu.action(st, 'p1', { type: 'attach', meldId: st.melds[0].id, card: '8H' }).ok === false);
+    hu.action(st, 'p1', { type: 'select', card: '5H' }); hu.action(st, 'p1', { type: 'select', card: '6H' });
+    check('훌라: 3장 미만은 멜드 거부', hu.action(st, 'p1', { type: 'meld' }).ok === false);
+    hu.action(st, 'p1', { type: 'select', card: '5H' }); hu.action(st, 'p1', { type: 'select', card: '6H' });
+    hu.action(st, 'p1', { type: 'select', card: '9D' });
+    check('훌라: 버리기 → 차례 p2로 · phase draw · 버린 패에 9D', hu.action(st, 'p1', { type: 'discard' }).ok === true && st.phase === 'draw' && st.turnIdx === 1 && st.discard[st.discard.length - 1] === '9D' && total52(st) === 52);
+    check('훌라: 버린 패 가져오기 — top이 손으로 오고 discard에서 빠짐', (() => { const before = st.discard[st.discard.length - 1]; const r = hu.action(st, 'p2', { type: 'draw', from: 'discard' }); return r.ok === true && st.hands.p2.includes(before) && !st.discard.includes(before) && st.phase === 'action' && total52(st) === 52; })());
+    check('훌라: 차례 아닌 사람은 거부', hu.action(st, 'p1', { type: 'draw', from: 'deck' }).ok === false);
+
+    // 스톱: 멜드로 손패를 줄여 합 5점 이하 → 스톱 · 진 사람 손패 합 × 점당
+    let stS = mk({ p1: ['AS', 'AH', '2H', '7S', '7H', '7D', '7C'], p2: ['10H', 'JH', 'QH', '2S', '2D', '2C', '4C'] }, '9D', 'AD');
+    hu.action(stS, 'p1', { type: 'draw', from: 'deck' });
+    const stopTooHigh = hu.action(stS, 'p1', { type: 'stop' });
+    const meldQuad = hu.action(stS, 'p1', { type: 'meld', cards: ['7S', '7H', '7D', '7C'] });
+    const sumAfter = handSum(stS.hands.p1);
+    const stopOk = hu.action(stS, 'p1', { type: 'stop' });
+    check('훌라: 손패 합 5 초과면 스톱 거부 · 4장 세트 멜드로 합 5점이 되면 스톱 승리 · 진 사람 손패 합×점당(43×10=430) 제로섬',
+      stopTooHigh.ok === false && meldQuad.ok === true && sumAfter === 5 && stopOk.ok === true && stS.phase === 'done' && stS.result.reason === '스톱'
+      && stS.result.winners[0] === 'p1' && stS.result.deltas.p1 === 430 && stS.result.deltas.p2 === -430 && total52(stS) === 52,
+      JSON.stringify({ stopTooHigh, sumAfter, res: stS.result && stS.result.deltas }));
+
+    // 훌라: 손패를 모두 멜드해 비우면 ×2 배당
+    st = mk({ p1: ['5S', '6S', '7S', '8S', '9S', '10S', 'JS'], p2: ['10H', 'JH', 'QH', '2S', '2D', '2C', '4C'] }, '9D', '4S');
+    hu.action(st, 'p1', { type: 'draw', from: 'deck' });
+    const huR = hu.action(st, 'p1', { type: 'meld', cards: ['4S', '5S', '6S', '7S', '8S', '9S', '10S', 'JS'] });
+    check('훌라: 손패를 모두 멜드해 비우면 훌라!! ×2 배당 (43점×10×2=860) · 제로섬 · 52장 보존',
+      huR.ok === true && st.phase === 'done' && st.result.reason === '훌라' && st.result.deltas.p1 === 860 && st.result.deltas.p2 === -860 && total52(st) === 52,
+      JSON.stringify({ res: huR, r: st.result && st.result.deltas, t: total52(st) }));
+
+    // 붙이기: 내가 낸 런에 손의 카드를 붙여 손패를 줄인다
+    st = mk({ p1: ['5H', '6H', '7H', '4H', '2C', '3D', '9D'], p2: ['3S', '3H', '3C', '4D', '8H', '9H', 'KH'] }, '9S', '2S');
+    hu.action(st, 'p1', { type: 'draw', from: 'deck' });
+    hu.action(st, 'p1', { type: 'meld', cards: ['5H', '6H', '7H'] });
+    hu.action(st, 'p1', { type: 'select', card: '4H' });
+    const att = hu.action(st, 'p1', { type: 'attach', meldId: st.melds[0].id });
+    check('훌라: 붙이기(4H) → 런이 ♥4-5-6-7로 확장 · 손패 4장 · low=4 · 52장 보존', att.ok === true && st.melds[0].cards.includes('4H') && st.melds[0].low === 4 && st.hands.p1.length === 4 && total52(st) === 52, JSON.stringify(st.melds[0]));
+  }
+
+  // ==== 세븐포커 ====
+  {
+    const sp = GAME_BY_ID.sevenpoker;
+    const players3 = makePlayers(3);
+    const bal3 = balancesFor(players3, 100000);
+    const st = sp.create(players3, { unit: 100, balances: bal3 });
+    check('세븐포커: 3인 — 각자 4장(히든 3 + 4구 오픈 1) · 앤티 100씩 팟 300 · 4구 베팅 시작',
+      st.ids.every((id) => st.cards[id].length === 4) && st.contrib.p1 === 100 && sp.view(st, 'p1').pot === 300 && st.street === '4구' && sp.actorId(st) === st.ids[(st.btnIdx + 1) % 3],
+      JSON.stringify({ lens: st.ids.map((id) => st.cards[id].length), pot: sp.view(st, 'p1').pot, street: st.street }));
+    const v1 = sp.view(st, 'p1');
+    const p2Hidden = st.cards.p2.filter((c, i) => !isOpenCard(i));
+    check('세븐포커(뷰 살균): 상대 히든 카드 미노출 · 오픈 1장 + 히든 3장 표시 · 내 패 4장은 다 보임',
+      v1.rowsUp.p2.length === 1 && v1.rowsDown.p2 === 3 && v1.myCards.length === 4 && v1.rowsUp.p1.length === 1 && v1.rowsDown.p1 === 3
+      && !p2Hidden.some((c) => JSON.stringify(v1).includes(`"${c}"`)), JSON.stringify({ up: v1.rowsUp.p2, down: v1.rowsDown.p2, leak: p2Hidden }));
+
+    const streetsSeen = [st.street];
+    let guard = 0;
+    while (st.phase === 'bet' && guard++ < 60) {
+      const pid = sp.actorId(st);
+      const need = sp.view(st, pid).toCall;
+      const r = sp.action(st, pid, need > 0 ? { type: 'call' } : { type: 'check' });
+      if (!r || r.ok === false) throw new Error('sevenpoker check failed: ' + (r && r.error));
+      if (st.phase === 'bet' && !streetsSeen.includes(st.street)) streetsSeen.push(st.street);
+    }
+    check('세븐포커: 4구→5구→6구→7구 베팅 후 쇼다운 — 7장씩(오픈 3+히든 4) · 평가 이름 · 제로섬',
+      streetsSeen.join(',') === '4구,5구,6구,7구' && st.phase === 'done' && st.ids.every((id) => st.cards[id].length === 7) && st.showdown && st.showdown.rows.every((r) => r.eval && r.eval.name)
+      && Object.values(st.result.deltas).reduce((a, b) => a + b, 0) === 0 && st.result.winners.length >= 1,
+      JSON.stringify({ streetsSeen, phase: st.phase, lens: st.ids.map((id) => st.cards[id].length), deltas: st.result && st.result.deltas }));
+
+    // eval7 재사용: 로얄 스트레이트 플러시 승리
+    const stR = sp.create(makePlayers(2), { unit: 100, balances: balancesFor(makePlayers(2), 100000) });
+    stR.cards.p1 = ['AS', 'KS', 'QS', 'JS', '10S', '2H', '3D'];
+    stR.cards.p2 = ['2S', '3H', '4D', '5C', '7S', '8H', '9D'];
+    let g2 = 0;
+    while (stR.phase === 'bet' && g2++ < 30) {
+      const pid = sp.actorId(stR);
+      const need = sp.view(stR, pid).toCall;
+      const rr = sp.action(stR, pid, need > 0 ? { type: 'call' } : { type: 'check' });
+      if (!rr || rr.ok === false) break;
+    }
+    check('세븐포커: 홀덤 eval7 재사용 — 로얄 스트레이트 플러시가 최고 패로 승리 · 팟(앤티 2×100) 순이익 +100/−100',
+      stR.phase === 'done' && stR.result.winners.join(',') === 'p1' && stR.result.deltas.p1 === 100 && stR.result.deltas.p2 === -100
+      && stR.showdown.rows.find((r) => r.pid === 'p1').eval.cat === 8 && stR.showdown.rows.find((r) => r.pid === 'p1').eval.name.includes('로얄'),
+      JSON.stringify({ winners: stR.result.winners, d: stR.result.deltas, name: stR.showdown && stR.showdown.rows.map((r) => r.name) }));
+
+    // 폴드 승리
+    const stF = sp.create(makePlayers(3), { unit: 100, balances: balancesFor(makePlayers(3), 100000) });
+    sp.action(stF, sp.actorId(stF), { type: 'fold' });
+    sp.action(stF, sp.actorId(stF), { type: 'fold' });
+    check('세븐포커: 둘 다 폴드 → 남은 사람이 팟(앤티 300) 획득 · ±100/±100/+200 제로섬',
+      stF.phase === 'done' && stF.result.winners.length === 1 && stF.result.deltas[stF.result.winners[0]] === 200 && Object.values(stF.result.deltas).reduce((a, b) => a + b, 0) === 0,
+      JSON.stringify(stF.result && stF.result.deltas));
+
+    // 직접 입력 레이즈
+    const stRa = sp.create(makePlayers(2), { unit: 100, balances: balancesFor(makePlayers(2), 100000) });
+    const raPid = sp.actorId(stRa);
+    const ra = sp.action(stRa, raPid, { type: 'raise', amount: 2000 });
+    check('세븐포커: 직접 입력 레이즈 2,000 → rbet 2,000 · 이번 베팅 2,000', ra.ok === true && stRa.rbet[raPid] === 2000 && stRa.bet.cur === 2000, JSON.stringify({ rb: stRa.rbet[raPid], cur: stRa.bet.cur }));
+    check('세븐포커: 베팅 버튼에 빠른 레이즈·직접 입력·올인 포함', (() => { const h = betControlsHtml(sp.view(stRa, sp.actorId(stRa)), sp.actorId(stRa), { foldLabel: '폴드' }); return h.includes('+1,000') && h.includes('data-bet-custom') && h.includes('올인'); })());
+  }
+
+  // ==== 오목 ====
+  {
+    const om = GAME_BY_ID.omok;
+    const N = OMOK_SIZE;
+    const mkBoard = (stones) => { const b = Array(N * N).fill(null); for (const [r, c, p] of stones) b[r * N + c] = p; return b; };
+    const idx = (r, c) => r * N + c;
+    let b = mkBoard([[7, 3, 'A'], [7, 4, 'A'], [7, 5, 'A'], [7, 6, 'A'], [7, 7, 'A']]);
+    const wlH = omokWinLine(b, idx(7, 7), 'A');
+    check('오목: 가로 5목 감지', !!wlH && wlH.length === 5 && wlH.every((i) => Math.floor(i / N) === 7));
+    b = mkBoard([[3, 7, 'A'], [4, 7, 'A'], [5, 7, 'A'], [6, 7, 'A'], [7, 7, 'A']]);
+    check('오목: 세로 5목 감지', !!omokWinLine(b, idx(7, 7), 'A'));
+    b = mkBoard([[3, 3, 'A'], [4, 4, 'A'], [5, 5, 'A'], [6, 6, 'A'], [7, 7, 'A']]);
+    check('오목: 대각(＼) 5목 감지', !!omokWinLine(b, idx(5, 5), 'A'));
+    b = mkBoard([[3, 11, 'A'], [4, 10, 'A'], [5, 9, 'A'], [6, 8, 'A'], [7, 7, 'A']]);
+    check('오목: 반대 대각(／) 5목 감지', !!omokWinLine(b, idx(7, 7), 'A'));
+    b = mkBoard([[7, 3, 'A'], [7, 4, 'A'], [7, 5, 'A'], [7, 6, 'A']]);
+    check('오목: 4목은 승리 아님', omokWinLine(b, idx(7, 6), 'A') === null);
+
+    const players2 = makePlayers(2);
+    const bal = balancesFor(players2, 100000);
+    const st = om.create(players2, { stake: 1000, balances: bal });
+    check('오목: 2인 · 흑(p1)부터 · 판돈 1000 · 15×15', om.actorId(st) === 'p1' && st.blackId === 'p1' && st.stake === 1000 && st.board.length === 225);
+    om.action(st, 'p1', { type: 'place', idx: idx(7, 7) });
+    check('오목: 한 수 두면 상대 차례로 · 이미 돌 있는 자리 거부 · 차례 아닌 사람 거부', om.actorId(st) === 'p2' && om.action(st, 'p2', { type: 'place', idx: idx(7, 7) }).ok === false && om.action(st, 'p1', { type: 'place', idx: idx(7, 8) }).ok === false);
+    const stW = om.create(players2, { stake: 2000, balances: bal });
+    for (const c of [3, 4, 5, 6]) stW.board[idx(7, c)] = 'p1';
+    stW.moves = [{ pid: 'p1', idx: idx(7, 3), n: 1 }, { pid: 'p1', idx: idx(7, 4), n: 2 }, { pid: 'p1', idx: idx(7, 5), n: 3 }, { pid: 'p1', idx: idx(7, 6), n: 4 }];
+    om.action(stW, 'p1', { type: 'place', idx: idx(7, 7) });
+    check('오목: 5목 완성 → 즉시 승리 · 판돈 2,000코인 제로섬 정산 · 승리 라인 5칸',
+      stW.phase === 'done' && stW.result.winners.join(',') === 'p1' && stW.result.deltas.p1 === 2000 && stW.result.deltas.p2 === -2000 && stW.winLine.length === 5,
+      JSON.stringify({ r: stW.result && stW.result.deltas, wl: stW.winLine }));
+
+    const bf = mkBoard([[7, 5, 'p1'], [7, 6, 'p1'], [5, 7, 'p1'], [6, 7, 'p1']]);
+    check('오목: 3-3 금지 판정 — 중앙(7,7)에 놓으면 가로·세로 열린 3 두 방향 = foul · 다른 자리는 foul 아님', wouldFoul33(bf, idx(7, 7), 'p1') === true && wouldFoul33(bf, idx(7, 8), 'p1') === false);
+    const stF0 = om.create(players2, { stake: 1000, foul33: 0, balances: bal });
+    const stF1 = om.create(players2, { stake: 1000, foul33: 1, balances: bal });
+    for (const [r, c] of [[7, 5], [7, 6], [5, 7], [6, 7]]) { stF0.board[idx(r, c)] = 'p1'; stF1.board[idx(r, c)] = 'p1'; }
+    stF0.moves = [{ pid: 'p1', idx: idx(7, 5), n: 1 }]; stF1.moves = [{ pid: 'p1', idx: idx(7, 5), n: 1 }];
+    check('오목: 3-3 금지 토글 — 끄면 허용 · 켜면 흑의 3-3 수 거부',
+      om.action(stF0, 'p1', { type: 'place', idx: idx(7, 7) }).ok === true && om.action(stF1, 'p1', { type: 'place', idx: idx(7, 7) }).ok === false && stF1.board[idx(7, 7)] === null,
+      JSON.stringify({ f0: stF0.board[idx(7, 7)], f1: stF1.board[idx(7, 7)] }));
+    const stFW = om.create(players2, { stake: 1000, foul33: 1, balances: bal });
+    stFW.turnIdx = 1; stFW.moves = [{ pid: 'p1', idx: 0, n: 1 }];
+    for (const [r, c] of [[7, 5], [7, 6], [5, 7], [6, 7]]) stFW.board[idx(r, c)] = 'p2';
+    check('오목: 3-3 금지는 흑만 — 백(p2)의 3-3 수는 허용', om.action(stFW, 'p2', { type: 'place', idx: idx(7, 7) }).ok === true);
+
+    const stU = om.create(players2, { stake: 1000, balances: bal });
+    om.action(stU, 'p1', { type: 'place', idx: idx(7, 7) });
+    om.action(stU, 'p2', { type: 'place', idx: idx(7, 8) });
+    const vU = om.view(stU, 'p1');
+    const ru = om.action(stU, 'p1', { type: 'undo' });
+    check('오목: 무르기 — 현재 차례(p1)가 직전 수(p2)를 되돌리면 돌 사라지고 차례 p2로 · moves −1',
+      vU.canUndo === true && ru.ok === true && stU.board[idx(7, 8)] === null && stU.board[idx(7, 7)] === 'p1' && om.actorId(stU) === 'p2' && stU.moves.length === 1,
+      JSON.stringify({ can: vU.canUndo, res: ru, actor: om.actorId(stU) }));
+    check('오목: 차례 아닌 사람의 무르기 거부 · 다 되돌린 뒤 수가 없으면 무르기 거부',
+      om.action(stU, 'p1', { type: 'undo' }).ok === false && om.action(stU, 'p2', { type: 'undo' }).ok === true && om.action(stU, 'p1', { type: 'undo' }).ok === false && stU.moves.length === 0);
+
+    const stB = om.create(players2, { stake: 1000, balances: bal });
+    for (const c of [4, 5, 6, 7]) stB.board[idx(7, c)] = 'p1';
+    stB.moves = [{ pid: 'p1', idx: idx(7, 4), n: 1 }]; stB.turnIdx = 0;
+    const botWin = om.bot(stB);
+    check('오목(봇): 이길 수 있는 4목이 있으면 5목 완성 자리(7,3 또는 7,8) 선택', botWin && [idx(7, 3), idx(7, 8)].includes(botWin.idx) && botWin.type === 'place', JSON.stringify(botWin));
+    const stBlk = om.create(players2, { stake: 1000, balances: bal });
+    for (const c of [4, 5, 6, 7]) stBlk.board[idx(7, c)] = 'p2';
+    stBlk.moves = [{ pid: 'p2', idx: idx(7, 4), n: 1 }]; stBlk.turnIdx = 0;
+    const botBlk = om.bot(stBlk);
+    check('오목(봇): 상대 4목을 막는 자리(7,3 또는 7,8) 선택', botBlk && [idx(7, 3), idx(7, 8)].includes(botBlk.idx), JSON.stringify(botBlk));
+    const stC = om.create(players2, { stake: 1000, balances: bal });
+    check('오목(봇): 빈 판 첫 수는 중앙(7,7)', om.bot(stC) && om.bot(stC).idx === idx(7, 7));
+    const stS = om.create(players2, { stake: 1000, balances: bal, startSeat: 1 });
+    check('오목: 전 판 승자(p2) 시작 → p2가 흑(선공) · starterFromWinner', om.actorId(stS) === 'p2' && stS.blackId === 'p2' && stS.starterFromWinner === true && stS.starterId === 'p2');
+  }
+
+  // ==== 세균전 ====
+  {
+    const ax = GAME_BY_ID.ataxx;
+    const N = AX_N;
+    const mkB = (stones) => { const b = Array(N * N).fill(null); for (const [i, p] of stones) b[i] = p; return b; };
+    const resClone = axApplyMove(mkB([[0, 'p1'], [8, 'p2']]), 0, 1, 'p1');
+    check('세균전: 1칸 복제(clone) — 출발칸 유지 · 도착칸 내 말 · 주변 8칸의 상대 말 감염',
+      resClone.jump === false && resClone.board[0] === 'p1' && resClone.board[1] === 'p1' && resClone.board[8] === 'p1' && resClone.converted === 1,
+      JSON.stringify({ b: [resClone.board[0], resClone.board[1], resClone.board[8]], c: resClone.converted, j: resClone.jump }));
+    const resJump = axApplyMove(mkB([[0, 'p1'], [24, 'p2']]), 0, 16, 'p1');
+    check('세균전: 2칸 점프(jump) — 출발칸 비고 · 도착칸 점령 · 인접한 상대 말 감염',
+      resJump.jump === true && resJump.board[0] === null && resJump.board[16] === 'p1' && resJump.board[24] === 'p1' && resJump.converted === 1,
+      JSON.stringify({ b: [resJump.board[0], resJump.board[16], resJump.board[24]], j: resJump.jump, c: resJump.converted }));
+    const pick1 = axPickOrigin(mkB([[0, 'p1'], [16, 'p1']]), 'p1', 1);
+    check('세균전: 목적지에 인접한 내 말이 있으면 복제(1칸) 선택 · 없으면 2칸 점프', pick1.from === 0 && pick1.jump === false && axPickOrigin(mkB([[16, 'p1']]), 'p1', 1).jump === true);
+    const legal0 = axLegalMoves(mkB([[0, 'p1'], [48, 'p1'], [6, 'p2'], [42, 'p2']]), 'p1');
+    check('세균전: 초기 2인 배치(대각 모서리 2곳씩) — 합법 수 존재', legal0.length > 0);
+
+    const players2 = makePlayers(2);
+    const st = ax.create(players2, { round: 0 });
+    check('세균전: 2인 시작 — 모서리 4곳에 대각 2:2 배치 · p1부터 · 선 표시',
+      st.board[0] === 'p1' && st.board[48] === 'p1' && st.board[6] === 'p2' && st.board[42] === 'p2' && ax.actorId(st) === 'p1' && st.starterId === 'p1');
+    const v0 = ax.view(st, 'p1');
+    const to = v0.legal[0];
+    const rMv = ax.action(st, 'p1', { type: 'move', to });
+    check('세균전: 빛나는 칸(to) 누르면 자동 복제/점프 + 감염 · 차례 p2로', rMv.ok === true && st.board[to] === 'p1' && st.moves === 1 && ax.actorId(st) === 'p2', JSON.stringify({ r: rMv, to }));
+    check('세균전: 3인 — 모서리 3곳에 1개씩 · 4인 — 모서리 4곳에 1개씩', (() => {
+      const s3 = ax.create(makePlayers(3), {}); const s4 = ax.create(makePlayers(4), {}); const cnt = (bb) => bb.filter(Boolean).length;
+      return cnt(s3.board) === 3 && s3.board[0] === 'p1' && s3.board[48] === 'p2' && s3.board[6] === 'p3' && cnt(s4.board) === 4 && s4.board[42] === 'p4';
+    })());
+
+    // 건너뛰기: p2가 둘 곳이 없으면 자동 패스
+    const stP = ax.create(players2, {});
+    const bP = Array(N * N).fill(null);
+    for (let r = 1; r <= 5; r++) for (let c = 1; c <= 5; c++) bP[r * N + c] = 'p1';
+    bP[24] = 'p2';
+    stP.board = bP; stP.turnIdx = 0; stP.moves = 0; stP.passed = {}; stP.log = [];
+    const noMoveP2 = axLegalMoves(bP, 'p2').length === 0;
+    const mvP = axLegalMoves(bP, 'p1')[0];
+    const rP = mvP ? ax.action(stP, 'p1', { type: 'move', from: mvP.from, to: mvP.to }) : { ok: false };
+    check('세균전: 상대가 둘 곳이 없으면 자동으로 건너뛰고(로그) 다시 p1 차례',
+      noMoveP2 && rP.ok === true && ax.actorId(stP) === 'p1' && stP.log.some((l) => l.t.includes('건너뛰')), JSON.stringify({ noMoveP2, r: rP, actor: ax.actorId(stP), log: stP.log.slice(-2) }));
+
+    // 판 가득 참 → 종료 · 가장 많은 칸 우승 (+3,000)
+    const stE = ax.create(players2, {});
+    stE.board = Array(N * N).fill('p1'); stE.board[24] = null; stE.turnIdx = 0; stE.moves = 0; stE.passed = {};
+    const rE = ax.action(stE, 'p1', { type: 'move', to: 24 });
+    check('세균전: 판이 가득 차면 종료 — 가장 많은 칸 p1 우승 (+3,000코인 보너스) · 결과 lines',
+      rE.ok === true && stE.phase === 'done' && stE.result.winners.join(',') === 'p1' && stE.result.deltas.p1 === 3000 && stE.result.deltas.p2 === 0 && stE.result.lines.length === 2 && stE.result.lines[0].includes('1위'),
+      JSON.stringify({ r: rE, d: stE.result && stE.result.deltas, lines: stE.result && stE.result.lines }));
+
+    // 한 명만 남으면 종료 (p2의 마지막 말이 감염되어 0칸)
+    const stL = ax.create(players2, {});
+    stL.board = Array(N * N).fill(null);
+    stL.board[24] = 'p2'; stL.board[17] = 'p1'; stL.board[25] = null;
+    stL.turnIdx = 0; stL.moves = 0; stL.passed = {};
+    const rL = ax.action(stL, 'p1', { type: 'move', from: 17, to: 25 });
+    check('세균전: 상대 말을 모두 감염시켜 한 명만 남으면 즉시 종료 — p1 우승', rL.ok === true && stL.phase === 'done' && stL.result.winners.join(',') === 'p1' && stL.board[24] === 'p1', JSON.stringify({ r: rL, d: stL.result && stL.result.deltas }));
+  }
+
+  // ==== 베팅 UX (섯다·홀덤·세븐포커·인디언포커 공용 빠른 레이즈 + 직접 입력) ====
+  {
+    const seo = GAME_BY_ID.seotda;
+    const players3 = makePlayers(3);
+    const bal3 = balancesFor(players3, 100000);
+    const st = seo.create(players3, { unit: 500, balances: bal3 });
+    const html = betControlsHtml(seo.view(st, 'p1'), 'p1', { foldLabel: '다이' });
+    check('베팅 UX(섯다): 빠른 레이즈 +1,000·+5,000·+10,000·+50,000 · 직접 입력칸 · 올인 · 하프 기본 버튼',
+      QUICK_RAISES.join(',') === '1000,5000,10000,50000' && ['+1,000', '+5,000', '+10,000', '+50,000'].every((t) => html.includes(t))
+      && html.includes('bet-custom-inp') && html.includes('data-bet-custom') && html.includes('올인') && html.includes('bet-quick'), html.slice(0, 200));
+    check('베팅 UX(섯다): 판돈 단위 선택지 100/500/1,000/5,000/10,000', ['100', '500', '1000', '5000', '10000'].every((x) => seo.options[0].choices.some((c) => c.v === Number(x))));
+    const stSm = seo.create(players3, { unit: 500, balances: { p1: 3000, p2: 100000, p3: 100000 } });
+    const htmlSm = betControlsHtml(seo.view(stSm, 'p1'), 'p1', { foldLabel: '다이' });
+    check('베팅 UX: 잔액이 작으면 프리셋을 잔액(앤티 뺀 2,500)에 맞게 캡 (+1,000 / +2,500, +5,000 대신)', htmlSm.includes('+1,000') && htmlSm.includes('+2,500') && !htmlSm.includes('+5,000'), htmlSm.slice(0, 300));
+    const stR = seo.create(players3, { unit: 500, balances: bal3 });
+    const r1 = seo.action(stR, 'p1', { type: 'raise', amount: 7500 });
+    check('베팅 UX(섯다): 직접 입력 레이즈 7,500 → 이번 베팅 7,500 · rbet 7,500 · 다음 사람 콜 금액 7,500', r1.ok === true && stR.bet.cur === 7500 && stR.rbet.p1 === 7500 && seo.view(stR, 'p2').toCall === 7500,
+      JSON.stringify({ cur: stR.bet.cur, rb: stR.rbet, toCall: seo.view(stR, 'p2').toCall }));
+    const stD = seo.create(players3, { unit: 500, balances: bal3 });
+    seo.action(stD, 'p1', { type: 'raise' });
+    check('베팅 UX(섯다): 금액 없는 기본 레이즈는 기존처럼 단위(500)만큼', stD.bet.cur === 500);
+    const stCap = seo.create(players3, { unit: 500, balances: { p1: 3000, p2: 100000, p3: 100000 } });
+    seo.action(stCap, 'p1', { type: 'raise', amount: 999999 });
+    check('베팅 UX(섯다): 잔액보다 큰 레이즈 금액은 잔액 한도(2,500: 앤티 500 제외)까지만 = 올인', stCap.stack.p1 === 0 && stCap.rbet.p1 === 2500 && stCap.bet.cur === 2500, JSON.stringify({ stack: stCap.stack.p1, rb: stCap.rbet.p1, cur: stCap.bet.cur }));
+    const hm = GAME_BY_ID.holdem;
+    const stH = hm.create(players3, { unit: 100, balances: bal3 });
+    const hp = hm.actorId(stH);
+    const rh = hm.action(stH, hp, { type: 'raise', amount: 4000 });
+    check('베팅 UX(홀덤): 직접 입력 레이즈 4,000 반영 (이번 베팅 200 + 4,000 = 4,200)', rh.ok === true && stH.rbet[hp] === 4200 && stH.bet.cur === 4200, JSON.stringify({ rb: stH.rbet[hp], cur: stH.bet.cur }));
+    check('베팅 UX(홀덤): 베팅 버튼에 빠른 레이즈·직접 입력·폴드 포함', (() => { const h = betControlsHtml(hm.view(stH, hm.actorId(stH)), hm.actorId(stH), { foldLabel: '폴드' }); return h.includes('+1,000') && h.includes('data-bet-custom') && h.includes('폴드'); })());
+    const ip = GAME_BY_ID.indianpoker;
+    const stI = ip.create(players3, { unit: 100, balances: bal3 });
+    const iap = ip.actorId(stI);
+    const ri = ip.action(stI, iap, { type: 'raise', amount: 1200 });
+    check('베팅 UX(인디언포커): 직접 입력 레이즈 1,200 반영', ri.ok === true && stI.rbet[iap] === 1200 && stI.bet.cur === 1200);
+  }
+
+  // ==== 선(전 판 승자 시작) — 다른 게임들 ====
+  {
+    const players3 = makePlayers(3);
+    const bal3 = balancesFor(players3, 100000);
+    const stS = GAME_BY_ID.seotda.create(players3, { unit: 100, balances: bal3, startSeat: 1 });
+    check('선(승자 시작) 섯다: startSeat=1 → p2 선(먼저 베팅) · dealerIdx 1 · 로그 (전 판 승자)', stS.dealerIdx === 1 && GAME_BY_ID.seotda.actorId(stS) === 'p2' && stS.starterFromWinner === true && stS.log[0].t.includes('(전 판 승자)'), JSON.stringify({ d: stS.dealerIdx, a: GAME_BY_ID.seotda.actorId(stS) }));
+    const stO = GAME_BY_ID.onecard.create(players3, { startSeat: 2 });
+    check('선(승자 시작) 원카드: startSeat=2 → p3부터', stO.curIdx === 2 && GAME_BY_ID.onecard.actorId(stO) === 'p3' && stO.starterFromWinner === true && stO.log.some((l) => l.t.includes('(전 판 승자)')));
+    const stH = GAME_BY_ID.holdem.create(players3, { unit: 100, balances: bal3, startSeat: 2 });
+    check('선(승자 시작) 홀덤: startSeat=2 → p3가 버튼(선) · 로그 (전 판 승자)', stH.btnIdx === 2 && stH.starterFromWinner === true && stH.log[0].t.includes('(전 판 승자)'));
+    const stM = GAME_BY_ID.memory.create(makePlayers(2), { size: 'easy', startSeat: 1 });
+    check('선(승자 시작) 짝맞추기: startSeat=1 → p2부터', stM.cur === 1 && GAME_BY_ID.memory.actorId(stM) === 'p2' && stM.starterFromWinner === true);
+    const stHu = GAME_BY_ID.hula.create(players3, { unit: 10, balances: bal3, startSeat: 1 });
+    check('선(승자 시작) 훌라: startSeat=1 → p2가 선', stHu.ids[0] === 'p2' && stHu.starterId === 'p2' && stHu.starterFromWinner === true && stHu.log[0].t.includes('(전 판 승자)'));
+    const stSp = GAME_BY_ID.sevenpoker.create(players3, { unit: 100, balances: bal3, startSeat: 1 });
+    check('선(승자 시작) 세븐포커: startSeat=1 → p2가 먼저 베팅(선)', GAME_BY_ID.sevenpoker.actorId(stSp) === 'p2' && stSp.starterId === 'p2' && stSp.starterFromWinner === true);
+    const stAx = GAME_BY_ID.ataxx.create(players3, { startSeat: 2 });
+    check('선(승자 시작) 세균전: startSeat=2 → p3부터', GAME_BY_ID.ataxx.actorId(stAx) === 'p3' && stAx.starterId === 'p3' && stAx.starterFromWinner === true);
+  }
+
+  // ==== 원카드!: 1장 남기고 안 외친 사람은 누구나 잡을 수 있는 펄스 버튼 ====
+  {
+    const oc = GAME_BY_ID.onecard;
+    const players3 = makePlayers(3);
+    const total54 = (s) => s.ids.reduce((a, id) => a + s.hands[id].length, 0) + s.deck.length + s.discard.length;
+    const st = oc.create(players3, {});
+    st.deck.push(...st.hands.p2.slice(1)); st.hands.p2 = [st.hands.p2[0]]; st.oneCardSafe.p2 = false; st.curIdx = 0; st.phase = 'play';
+    check('원카드!: 1장 남기고 안 외친 사람이 있으면 뷰에 노출 (oneUnsafeIds · canCatchIds · 내가 아니면 canCallOneCard false)', (() => { const v = oc.view(st, 'p1'); return v.oneUnsafeIds.join(',') === 'p2' && v.canCatchIds.join(',') === 'p2' && v.canCallOneCard === false; })());
+    const deckBefore = st.deck.length;
+    const rc = oc.action(st, 'p1', { type: 'onecard', target: 'p2' });
+    check('원카드!(잡기): 다른 사람이 1장 남기고 안 외쳤으면 누구나 잡기 → +1장 페널티 · 덱 −1 · 로그 · 54장 보존',
+      rc.ok === true && st.hands.p2.length === 2 && st.deck.length === deckBefore - 1 && total54(st) === 54 && st.log.some((l) => l.t.includes('원카드 잡았어요')) && st.oneCardSafe.p2 === false,
+      JSON.stringify({ n: st.hands.p2.length, d: st.deck.length, log: st.log.slice(-1) }));
+    check('원카드!: 잡을 사람이 없으면 거부', oc.action(st, 'p1', { type: 'onecard' }).ok === false);
+    st.deck.push(...st.hands.p1.slice(1)); st.hands.p1 = [st.hands.p1[0]]; st.oneCardSafe.p1 = false;
+    const vSelf = oc.view(st, 'p1');
+    const rd = oc.action(st, 'p1', { type: 'onecard' });
+    check('원카드!(외치기): 내가 1장이면 내가 눌러 보호 → oneCardSafe[me]=true · 로그 “원카드!” · 다시 누르면 잡을 사람 없음 거부',
+      vSelf.canCallOneCard === true && rd.ok === true && st.oneCardSafe.p1 === true && st.log.some((l) => l.t.includes('원카드!')) && oc.action(st, 'p1', { type: 'onecard' }).ok === false,
+      JSON.stringify({ safe: st.oneCardSafe, log: st.log.slice(-1) }));
+    st.hands.p1.push(st.deck.pop()); syncOneCard(st);
+    const afterDraw = st.oneCardSafe.p1;
+    st.hands.p1.pop(); syncOneCard(st);
+    check('원카드!: 손장수가 1이 아니게 되면 안전 상태 초기화 · 다시 1장이 되면 또 미선언(false)', afterDraw === false && st.oneCardSafe.p1 === false, JSON.stringify({ afterDraw, again: st.oneCardSafe.p1 }));
+
+    const st2 = oc.create(players3, {});
+    st2.deck.push(...st2.hands.p2.slice(1)); st2.hands.p2 = [st2.hands.p2[0]]; st2.oneCardSafe.p2 = false;
+    const top = st2.discard[st2.discard.length - 1];
+    const extra = st2.deck.splice(0);
+    st2.discard = [...extra, top];   // 덱은 비고, 맨 위(top)는 그대로 그 밑에 버린 패 더미 전부
+    const totalBefore = total54(st2);
+    const rc2 = oc.action(st2, 'p1', { type: 'onecard' });
+    check('원카드!: 덱이 비었으면 맨 위 카드 밑의 버린 패 더미를 다시 섞어 +1장 · 54장 보존 · 바닥 맨 위 유지',
+      rc2.ok === true && st2.hands.p2.length === 2 && st2.discard.length === 1 && st2.discard[0] === top && st2.deck.length > 0 && total54(st2) === totalBefore && totalBefore === 54,
+      JSON.stringify({ n: st2.hands.p2.length, d: st2.deck.length, disc: st2.discard.length, tb: totalBefore, r: rc2 }));
+
+    const st3 = oc.create(players3, {});
+    st3.hands.p1 = [st3.hands.p1[0]]; st3.oneCardSafe.p1 = false; st3.curIdx = 0;
+    const bSelf = oc.bot(st3);
+    check('원카드!(봇): 자기 차례에 1장이고 아직 안 외쳤으면 {type:onecard}로 늦게라도 외친다', bSelf && bSelf.type === 'onecard', JSON.stringify(bSelf));
+    const st4 = oc.create(players3, {});
+    st4.hands.p2 = [st4.hands.p2[0]]; st4.oneCardSafe.p2 = false; st4.curIdx = 0;
+    const origRnd = Math.random; Math.random = () => 0.1;
+    const bCatch = oc.bot(st4);
+    Math.random = origRnd;
+    check('원카드!(봇): 다른 사람이 1장 남기고 안 외쳤으면 봇이 잡을 수 있다', bCatch && bCatch.type === 'onecard' && bCatch.target === 'p2', JSON.stringify(bCatch));
+
+    const st5 = oc.create(players3, {});
+    const p1hand = st5.hands.p1;
+    const topCard = st5.discard[st5.discard.length - 1];
+    const topC = getCard(topCard);
+    const restPool = [...deck54()].filter((c) => !p1hand.includes(c) && c !== topCard);
+    const matchCard = restPool.find((c) => { const cc = getCard(c); return cc && (cc.s === topC.s || cc.r === topC.r) && attackVal(c) === 0 && cc.r !== 7 && cc.r !== 11 && cc.r !== 12 && cc.r !== 13 && c !== p1hand[0]; });
+    st5.hands.p1 = [matchCard, p1hand[0]]; st5.curIdx = 0; st5.phase = 'play'; st5.pendingAttack = 0; st5.suitOverride = null;
+    st5.oneCardSafe.p1 = false;
+    const played = oc.action(st5, 'p1', { type: 'play', card: matchCard });
+    check('원카드!: 카드를 내서 1장이 되면 safe=false로 표시되고 차례는 그대로 다음 사람으로 넘어간다 (차단 없음)',
+      played.ok === true && st5.hands.p1.length === 1 && st5.oneCardSafe.p1 === false && st5.phase === 'play' && st5.curIdx === 1 && oc.actorId(st5) === st5.ids[1],
+      JSON.stringify({ ph: st5.phase, cur: st5.curIdx, safe: st5.oneCardSafe.p1, n: st5.hands.p1.length }));
+  }
+}
+
+// ---------- 3-5. 섯다 봇 스트레스 120판 + 구사 재경기 반환값 (봇 '행동 못 찾음' 판 팅김 방지) ----------
+{
+  const seo = GAME_BY_ID.seotda;
+  // (1) 구사 재경기: doShowdown이 반드시 {ok:true}를 돌려준다 (예전엔 undefined → 봇이 거부된 줄 알고 모든 대체 행동 실패 → 판 팅김)
+  const players = makePlayers(2);
+  const st = seo.create(players, { unit: 100, balances: balancesFor(players, 100000) });
+  st.cards.p1 = ['4-1', '9-1'];   // 구사 (4+9)
+  st.cards.p2 = ['1-2', '2-2'];   // 3끗 (≤ 6끗) → 구사 무효·재경기
+  seo.action(st, seo.actorId(st), { type: 'check' });   // p1 체크
+  const rmR = seo.action(st, seo.actorId(st), { type: 'check' });   // p2 체크 → 베팅 종료 → 쇼다운 → 구사 재경기
+  check('섯다(구사 재경기): 재딜 뒤에도 action이 {ok:true} 반환 · rematchCount 1 · 새 판(phase bet 또는 done) · 로그에 구사/재경기',
+    !!rmR && rmR.ok === true && st.rematchCount === 1 && (st.phase === 'bet' || st.phase === 'done') && st.log.some((l) => l.t.includes('구사') && l.t.includes('재경기')),
+    JSON.stringify({ rmR: rmR === undefined ? 'undefined' : rmR, rc: st.rematchCount, phase: st.phase, log: st.log.slice(-2) }));
+
+  // (2) 무작위 120판: 봇 + 가끔 초대형 레이즈·올인 섞기 · 잔액 0/100/500 등 · 무승부·재경기 포함
+  const balSets = [
+    [100000, 100000, 100000], [0, 100, 500], [500, 500, 500], [100, 300, 700, 2000],
+    [0, 0, 0], [50, 50, 50], [100000, 100, 100000], [50000, 50000, 50000, 50000, 50000, 50000],
+    [1000, 1000, 1000], [300, 300, 300], [10000, 10000], [100, 100], [700, 300, 900],
+  ];
+  const units = [100, 500, 1000, 10000];
+  let stressOk = true, stressErr = '', games = 0, rematchGames = 0, allins = 0, bigRaises = 0;
+  for (let g = 0; g < 120; g++) {
+    const n = 2 + (g % 5);
+    const bs = balSets[g % balSets.length];
+    const ps = Array.from({ length: n }, (_, i) => ({ id: 'p' + (i + 1), name: 'P' + (i + 1), emoji: '🙂' }));
+    const balances = Object.fromEntries(ps.map((p, i) => [p.id, bs[i % bs.length]]));
+    const unit = units[g % units.length];
+    let s;
+    try { s = seo.create(ps, { unit, balances, round: g % 2 }); }
+    catch (e) { stressOk = false; stressErr = `create throw g=${g}: ${e.message}`; break; }
+    const cards20 = (x) => { const all = Object.values(x.cards).flat(); return all.length === x.ids.length * 2 && new Set(all).size === all.length; };
+    let steps = 0, bad = '';
+    while (s.phase !== 'done' && steps < 4000) {
+      const pid = seo.actorId(s);
+      if (!pid) { bad = `actorId null phase=${s.phase}`; break; }
+      const v = seo.view(s, pid);
+      const stack = s.stack[pid] || 0;
+      let a;
+      const mix = (g + steps) % 17 === 0;
+      if (mix && stack > v.toCall && stack > 0) { a = { type: 'raise', amount: (steps % 2 ? 999999 : unit * 50) }; bigRaises++; }
+      else if (mix && stack > 0) { a = { type: 'allin' }; allins++; }
+      else {
+        try { a = seo.bot(s); } catch (e) { bad = `bot throw: ${e.message}`; break; }
+      }
+      if (!a) { bad = `bot null phase=${s.phase} pid=${pid} bet=${JSON.stringify(s.bet && { ai: s.bet.actorIdx, cur: s.bet.cur, over: s.bet.over })}`; break; }
+      if (a.type === 'allin') allins++;
+      let r;
+      try { r = seo.action(s, pid, a); } catch (e) { bad = `action throw: ${e.message} a=${JSON.stringify(a)}`; break; }
+      if (!r || r.ok === false) { bad = `rejected a=${JSON.stringify(a)} err=${r && r.error} phase=${s.phase} pid=${pid}`; break; }
+      if (s.phase !== 'done') {
+        if (!cards20(s)) { bad = `카드 20장 보존 깨짐 step=${steps}`; break; }
+        if (s.ids.some((id) => (s.stack[id] || 0) < 0)) { bad = `음수 스택 step=${steps}`; break; }
+      }
+      steps++;
+    }
+    if (!bad && s.phase !== 'done') bad = `미종료 steps=${steps}`;
+    if (!bad) {
+      const sum = Object.values(s.result.deltas).reduce((a, b) => a + b, 0);
+      if (sum !== 0) bad = `제로섬 위반 sum=${sum}`;
+      else if (s.rematchCount > 0) rematchGames++;
+    }
+    if (bad) { stressOk = false; stressErr = `g=${g} n=${n} unit=${unit} bal=${JSON.stringify(balances)} :: ${bad}`; break; }
+    games++;
+  }
+  check('섯다 봇 스트레스 120판 — 잔액 0·100·500·올인·초대형 레이즈·무승부 재경기 섞어도 거부/오류/null 없음 · 20장 보존 · 음수 스택 없음 · 제로섬',
+    stressOk && games === 120, `${stressErr} games=${games} rematchGames=${rematchGames} allins=${allins} bigRaises=${bigRaises}`);
+}
+
 // ---------- 4. 월렛 (localStorage) ----------
 {
   wallet.resetAll();
@@ -926,6 +1787,12 @@ function simulate(game, nPlayers, opts = {}) {
   const st = game.create(players, { ...opts, unit: opts.unit ?? 100, balances, round: 0 });
   let steps = 0;
   while (st.phase !== 'done' && steps < 4000) {
+    if (st.phase === 'reveal' && st.reveal) {   // 짝맞추기: 틀린 두 장 보여 주기 → 보드가 자동으로 넘김
+      const rr = game.action(st, st.reveal.pid, { type: 'resolve' });
+      if (rr && rr.ok === false) throw new Error(`resolve rejected (${game.id}): ${rr.error}`);
+      steps++;
+      continue;
+    }
     const pid = game.actorId(st);
     if (!pid) throw new Error('actorId null at phase ' + st.phase);
     const a = game.bot(st);
@@ -950,7 +1817,7 @@ function simulate(game, nPlayers, opts = {}) {
 
 // 일반 게임 설정
 const SIM_CONFIG = {
-  gostop: [{ n: 2 }, { n: 3 }],
+  gostop: [{ n: 2 }, { n: 3 }, { n: 4 }, { n: 6 }],
   seotda: [{ n: 2 }, { n: 3 }, { n: 4 }],
   onecard: [{ n: 2 }, { n: 4 }, { n: 6 }],
   oldmaid: [{ n: 2 }, { n: 3 }, { n: 6 }],
@@ -959,13 +1826,17 @@ const SIM_CONFIG = {
   holdem: [{ n: 2 }, { n: 3 }, { n: 6 }],
   indianpoker: [{ n: 2 }, { n: 4 }],
   memory: [{ n: 1, opts: { size: 'easy' } }, { n: 3, opts: { size: 'normal' } }, { n: 2, opts: { size: 'hard' } }],
+  hula: [{ n: 2 }, { n: 3 }, { n: 4 }],
+  sevenpoker: [{ n: 2 }, { n: 3 }, { n: 5 }],
+  omok: [{ n: 2 }],
+  ataxx: [{ n: 2 }, { n: 3 }, { n: 4 }],
 };
 
 for (const game of GAMES) {
   const cfgs = SIM_CONFIG[game.id] || [{ n: 2 }];
   let ok = true, err = '', runs = 0, totalSteps = 0;
-  const zeroSum = ['gostop', 'seotda', 'holdem', 'indianpoker'].includes(game.id);
-  const bonusOnly = ['onecard', 'oldmaid', 'memory'].includes(game.id);
+  const zeroSum = ['gostop', 'seotda', 'holdem', 'indianpoker', 'hula', 'sevenpoker', 'omok'].includes(game.id);
+  const bonusOnly = ['onecard', 'oldmaid', 'memory', 'ataxx'].includes(game.id);
   let zsOk = true, bonusOk = true;
   for (const c of cfgs) {
     const times = c.n === 1 ? 8 : 12;
@@ -1050,19 +1921,35 @@ for (const game of GAMES) {
   const v7 = mem.view(st7, 'p1');
   const hidden = v7.cards.filter((c) => !c.open && c.e !== null).length;
   check('뷰 살균: 짝맞추기 — 뒤집히지 않은 카드 미노출', hidden === 0);
-  // 두 장을 뒤졌다 틀리면 즉시 닫고, 다음 사람 뷰에 어떤 그림도 남지 않는다
+  // 두 장을 뒤졌다 틀리면: 1.2초 동안 두 장을 그대로 보여 주는 reveal 단계 → resolve 후 완전히 뒤집고 다음 사람으로
   let mism = null;
   for (let i = 0; i < st7.cards.length && !mism; i++) for (let j = i + 1; j < st7.cards.length && !mism; j++) if (st7.cards[i].e !== st7.cards[j].e) mism = [i, j];
   mem.action(st7, 'p1', { type: 'flip', i: mism[0] });
   mem.action(st7, 'p1', { type: 'flip', i: mism[1] });
+  const vr0 = mem.view(st7, 'p2');
+  check('짝맞추기: 틀리면 phase reveal — 첫째·둘째 두 장 모두 그림이 보인다 (두번째 장 보여 주기)',
+    st7.phase === 'reveal' && st7.reveal && st7.reveal.a1 === mism[0] && st7.reveal.a2 === mism[1] && st7.revealMs === 1200
+    && vr0.cards[mism[0]].open && vr0.cards[mism[0]].e === st7.cards[mism[0]].e && vr0.cards[mism[1]].open && vr0.cards[mism[1]].e === st7.cards[mism[1]].e
+    && st7.log.some((l) => l.t.includes('틀렸어요')), JSON.stringify(st7.reveal));
+  check('짝맞추기: reveal 동안 차례 고정·보드 잠금 (actorId null · flip 거부 · 미매칭 다른 카드는 여전히 비노출)',
+    mem.actorId(st7) === null && mem.action(st7, 'p1', { type: 'flip', i: mism[0] }).ok === false && mem.action(st7, 'p2', { type: 'flip', i: mism[0] }).ok === false
+    && mem.view(st7, 'p2').cards.filter((c) => c.e !== null).length === 2);
+  mem.action(st7, 'p1', { type: 'resolve' });
   const v7b = mem.view(st7, 'p2');
-  check('짝맞추기: 틀린 두 장은 바로 닫혀서 다음 사람 뷰에 그림·open이 없다 (#10)',
-    v7b.cards.every((c) => !c.open && c.e === null && !('known' in c)) && v7b.log.some((l) => l.t.includes('틀렸어요')), JSON.stringify(v7b.cards.slice(mism[0], mism[0] + 1)));
-  // 한 번 본 카드도 그림을 다시 보여 주지 않는다
+  check('짝맞추기: reveal 뒤 resolve → 두 장 완전히 뒤집힘(open=false · e=null) + 다음 사람(p2) 차례로 (#10)',
+    st7.phase === 'play' && st7.cur === 1 && v7b.cards.every((c) => !c.open && c.e === null && !('known' in c)) && v7b.log.some((l) => l.t.includes('틀렸어요')),
+    JSON.stringify(v7b.cards.slice(mism[0], mism[0] + 1)));
+  check('짝맞추기: reveal이 없을 땐 resolve 거부', mem.action(st7, 'p2', { type: 'resolve' }).ok === false);
+  // 한 번 본 카드도 그림을 다시 보여 주지 않는다 (p2가 첫 장 뒤집음)
   mem.action(st7, 'p2', { type: 'flip', i: mism[0] });
   const v7c = mem.view(st7, 'p2');
   check('짝맞추기: 첫 장만 뒤집힌 순간, 나머지(예전에 봤던 카드 포함)는 모두 e=null',
     v7c.cards.filter((c) => c.open).length === 1 && v7c.cards.filter((c) => !c.open && c.e !== null).length === 0);
+  // 맞힘(짝)은 reveal 없이 즉시 matched → 같은 사람이 한 번 더
+  const mate = st7.cards.map((c, i) => i).filter((i) => !st7.cards[i].matched && i !== mism[0]);
+  const m1 = mate.find((i) => st7.cards[i].e === st7.cards[mism[0]].e);
+  mem.action(st7, 'p2', { type: 'flip', i: m1 });
+  check('짝맞추기: 짝이 맞으면 reveal 없이 즉시 matched · 같은 사람(p2) 한 번 더', st7.phase === 'play' && st7.cur === 1 && st7.cards[mism[0]].matched && st7.cards[m1].matched);
 
   // 원카드: 7을 내기 전에는 지정 무늬가 없다 (#9)
   const st8 = oc.create(players.slice(0, 2), {});

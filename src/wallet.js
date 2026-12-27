@@ -241,7 +241,7 @@ export function importBackup(code) {
   let payload;
   try { payload = JSON.parse(b64decode(raw)); } catch (e) { return { ok: false, error: '백업 코드를 읽을 수 없어요. 코드를 다시 확인해 주세요.' }; }
   if (!payload || payload.app !== 'family-card-room' || !Array.isArray(payload.accounts)) {
-    return { ok: false, error: '가족 카드방 백업 코드가 아니에요.' };
+    return { ok: false, error: '놀이방 백업 코드가 아니에요.' };
   }
   const st = load();
   const added = [], updated = [];

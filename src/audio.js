@@ -50,7 +50,47 @@ export function setMuted(v) {
 export function toggleMuted() {
   setMuted(!muted);
   if (!muted) unlock();
+  else stopSpeak();
   return muted;
+}
+
+// ---------- 한국어 짧은 외침 (브라우저 내장 speechSynthesis · 음소거 설정 공유 · 외부 파일 없음) ----------
+let koVoice = null;
+function pickKoVoice() {
+  try {
+    const synth = window.speechSynthesis;
+    if (!synth) return;
+    const vs = synth.getVoices() || [];
+    koVoice = vs.find((v) => /^ko/i.test(v.lang)) || null;
+  } catch (e) { /* ignore */ }
+}
+try {
+  if (typeof window !== 'undefined' && window.speechSynthesis) {
+    pickKoVoice();
+    if (window.speechSynthesis.addEventListener) window.speechSynthesis.addEventListener('voiceschanged', pickKoVoice);
+  }
+} catch (e) { /* ignore */ }
+
+export function speak(text, opts = {}) {
+  if (muted) return false;
+  try {
+    if (typeof window === 'undefined' || !window.speechSynthesis || typeof window.SpeechSynthesisUtterance === 'undefined') return false;
+    const synth = window.speechSynthesis;
+    const u = new window.SpeechSynthesisUtterance(String(text || ''));
+    u.lang = 'ko-KR';
+    if (!koVoice) pickKoVoice();
+    if (koVoice) u.voice = koVoice;
+    u.rate = opts.rate != null ? opts.rate : 1.16;   // 살짝 신나게 (1.12~1.2)
+    u.pitch = opts.pitch != null ? opts.pitch : 1.08;
+    u.volume = opts.volume != null ? opts.volume : 1;
+    try { synth.cancel(); } catch (e) { /* ignore */ } // 밀린 외침을 비워 바로 나오게
+    synth.speak(u);
+    return true;
+  } catch (e) { return false; }
+}
+
+export function stopSpeak() {
+  try { if (typeof window !== 'undefined' && window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { /* ignore */ }
 }
 
 function noise() {
@@ -111,12 +151,12 @@ function burst(t, o) {
 }
 
 const SOUNDS = {
-  // 패 치기: 또렷한 나무/플라스틱 '찰칵' + 짧은 노이즈 스냅 + 낮은 쿵(120 → 55Hz)
+  // 패 치기: 플라스틱 화투 '짝!' — 크고 또렷한 한 번의 크랙 (고스톱 카드 낼 때)
   slap(t) {
-    burst(t, { ft: 'bandpass', f0: 2600, q: 0.9, dur: 0.045, gain: 0.5 });
-    burst(t, { ft: 'highpass', f0: 5500, dur: 0.016, gain: 0.16 });
-    tone(t, { type: 'triangle', f0: 1150, f1: 420, expo: true, slide: 0.035, dur: 0.04, gain: 0.32 });
-    tone(t, { type: 'sine', f0: 120, f1: 55, expo: true, slide: 0.1, dur: 0.13, gain: 0.55, attack: 0.004 });
+    burst(t, { ft: 'highpass', f0: 2600, dur: 0.05, gain: 0.62 });                       // 날카로운 고역 크랙
+    burst(t, { ft: 'bandpass', f0: 2100, q: 1.4, dur: 0.07, gain: 0.72 });                // 플라스틱 몸통 '짝' 공명
+    tone(t, { type: 'triangle', f0: 900, f1: 320, expo: true, slide: 0.03, dur: 0.055, gain: 0.42 }); // 딱딱한 클릭
+    tone(t, { type: 'sine', f0: 135, f1: 58, expo: true, slide: 0.09, dur: 0.13, gain: 0.6, attack: 0.003 }); // 짧고 묵직한 쿵
   },
   // 뒤집기: 패 치기보다 가볍고 밝은 스냅
   flip(t) {
@@ -297,6 +337,39 @@ const SOUNDS = {
     tone(t, { type: 'sine', f0: f * 2, dur: 0.14, gain: 0.09 });
     tone(t, { type: 'sine', f0: f * 0.5, dur: 0.12, gain: 0.1 });
   },
+  // 비상 알림 (청단·홍단·초단·고도리·광비상): 긴장감 도는 사이렌 + 또렷한 핑
+  bisang(t) {
+    tone(t, { type: 'sawtooth', f0: 520, f1: 880, slide: 0.13, dur: 0.14, gain: 0.15 });
+    tone(t, { type: 'square', f0: 260, f1: 440, slide: 0.13, dur: 0.14, gain: 0.06 });
+    tone(t + 0.16, { type: 'sawtooth', f0: 660, f1: 1100, slide: 0.13, dur: 0.14, gain: 0.14 });
+    tone(t + 0.34, { type: 'triangle', f0: 1568, dur: 0.22, gain: 0.26 });
+    tone(t + 0.34, { type: 'sine', f0: 3136, dur: 0.16, gain: 0.08 });
+    burst(t + 0.34, { ft: 'highpass', f0: 6000, dur: 0.03, gain: 0.1 });
+  },
+  // 보너스 패로 남의 피를 뺏어오기: 살짝 훑고 채가는 스윽 + 통통 튀는 톡
+  steal(t) {
+    burst(t, { ft: 'bandpass', f0: 900, f1: 3200, q: 0.8, dur: 0.09, gain: 0.3 });
+    tone(t + 0.06, { type: 'triangle', f0: 620, f1: 1240, expo: true, slide: 0.05, dur: 0.07, gain: 0.26 });
+    tone(t + 0.06, { type: 'sine', f0: 180, f1: 90, expo: true, slide: 0.07, dur: 0.09, gain: 0.3, attack: 0.004 });
+  },
+  // 오목 돌 놓기: 나무 바둑판에 '딱' — 짧고 또렷한 클릭 + 낮은 울림
+  stone(t) {
+    burst(t, { ft: 'bandpass', f0: 1500, q: 1.4, dur: 0.028, gain: 0.46 });
+    burst(t, { ft: 'lowpass', f0: 700, dur: 0.05, gain: 0.22 });
+    tone(t, { type: 'triangle', f0: 720, f1: 240, expo: true, slide: 0.03, dur: 0.05, gain: 0.34 });
+    tone(t, { type: 'sine', f0: 190, f1: 95, expo: true, slide: 0.06, dur: 0.09, gain: 0.35, attack: 0.003 });
+  },
+  // 세균전 감염 팝: 통통 튀는 상승 팝
+  pop(t) {
+    tone(t, { type: 'sine', f0: 320, f1: 980, expo: true, slide: 0.07, dur: 0.08, gain: 0.3, attack: 0.003 });
+    tone(t + 0.05, { type: 'triangle', f0: 980, f1: 620, expo: true, slide: 0.05, dur: 0.06, gain: 0.12 });
+    burst(t, { ft: 'highpass', f0: 4200, dur: 0.018, gain: 0.1 });
+  },
+  // 짝맞추기 틀림: 부드러운 내려가는 '부-웁' (아프지 않은 신호)
+  boop(t) {
+    tone(t, { type: 'sine', f0: 440, f1: 300, slide: 0.14, dur: 0.16, gain: 0.2 });
+    tone(t + 0.02, { type: 'triangle', f0: 220, f1: 160, slide: 0.14, dur: 0.16, gain: 0.12 });
+  },
 };
 
 const VIB = {
@@ -306,6 +379,7 @@ const VIB = {
   streak: [8, 18, 10], ding: [10, 20, 12], coin: 8, coinrain: [15, 25, 15, 25, 40],
   chip: 8, wrong: [18, 35, 18], deal: 10, fold: 6,
   win: [30, 45, 30, 45, 90], naga: 30, stop: 18, tap: 0, shuffle: 0,
+  bisang: [20, 35, 20, 35, 45], steal: [8, 18, 8], stone: 14, pop: 8, boop: [10, 22],
 };
 
 export function vibrateFor(name) {

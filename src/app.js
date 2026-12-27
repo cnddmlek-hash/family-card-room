@@ -5,9 +5,12 @@ import * as audio from './audio.js';
 import * as wallet from './wallet.js';
 import { GAMES, GAME_BY_ID } from './games/index.js';
 import { qrSVG } from './qr.js';
+import { getHwatu, hwatuSVG } from './hwatu.js';
+import { pCard } from './cards.js';
 import { startHost, joinRoom, describeNetError } from './net.js';
 
 const BOT_STACK = 50000;
+const MAX_ROOM = 20;          // 자리·온라인 방 최대 인원 (정원 20명)
 const SEATS_KEY = 'fcr_seats_v1';
 const WINS_KEY = 'fcr_wins_v1';
 
@@ -53,14 +56,14 @@ function localMembers() {
 function nextSeatId() { return 's' + (S.local.seq++); }
 function addSeatForAccount(accountId) {
   if (!wallet.getAccount(accountId)) return false;
-  if (S.local.seats.length >= 6) { toast('자리는 최대 6명까지예요', 'warn'); return false; }
+  if (S.local.seats.length >= MAX_ROOM) { toast(`자리는 최대 ${MAX_ROOM}명까지예요`, 'warn'); return false; }
   if (S.local.seats.some((s) => s.accountId === accountId)) { toast('이미 앉아 있는 아이디예요', 'warn'); return false; }
   S.local.seats.push({ id: nextSeatId(), accountId });
   saveLocal();
   return true;
 }
 function addBotLocal() {
-  if (S.local.seats.length >= 6) { toast('자리는 최대 6명까지예요', 'warn'); return false; }
+  if (S.local.seats.length >= MAX_ROOM) { toast(`자리는 최대 ${MAX_ROOM}명까지예요`, 'warn'); return false; }
   const used = new Set(S.local.seats.filter((s) => s.bot).map((s) => s.bot.name));
   const prof = BOT_PROFILES.find((b) => !used.has(b.name)) || { name: '봇' + (S.local.seats.length + 1), emoji: '🤖' };
   S.local.seats.push({ id: nextSeatId(), bot: { name: prof.name, emoji: prof.emoji } });
@@ -69,7 +72,7 @@ function addBotLocal() {
 }
 function addBotHost() {
   if (!S.online) return false;
-  if (S.online.players.length >= 6) { toast('방 인원은 최대 6명까지예요', 'warn'); return false; }
+  if (S.online.players.length >= MAX_ROOM) { toast(`방 인원은 최대 ${MAX_ROOM}명까지예요`, 'warn'); return false; }
   const used = new Set(S.online.players.map((p) => p.name));
   const prof = BOT_PROFILES.find((b) => !used.has(b.name)) || { name: '봇' + (S.online.players.length + 1), emoji: '🤖' };
   let n = 1; while (S.online.players.some((p) => p.id === 'bot' + n)) n++;
@@ -99,7 +102,7 @@ function renderTopbar() {
   const muted = audio.isMuted();
   const bar = $('#topbar');
   bar.innerHTML = `
-    <button class="brand" data-top="home"><span class="brand-emoji">🃏</span><span class="brand-name">가족 카드방</span></button>
+    <button class="brand" data-top="home"><span class="brand-emoji">🎲</span><span class="brand-name">놀이방</span></button>
     <div class="top-right">
       <button class="sound-btn" data-top="sound" aria-label="${muted ? '효과음 켜기' : '효과음 끄기'}" title="${muted ? '효과음 꺼짐' : '효과음 켜짐'}">${muted ? '🔇' : '🔊'}</button>
       <button class="coin-chip" data-top="wallet" aria-label="지갑 열기">
@@ -134,8 +137,8 @@ function renderLobby() {
   scr.innerHTML = `
     <div class="lobby">
       <section class="hero">
-        <div class="hero-title">🃏 가족 카드방</div>
-        <div class="hero-sub">가족끼리 즐기는 9가지 카드게임! 한 기기에서 돌려가며, 또는 각자 폰으로 실시간으로! 가족 아이디와 코인 지갑까지 있어요.</div>
+        <div class="hero-title">🎲 놀이방</div>
+        <div class="hero-sub">가족끼리 즐기는 ${GAMES.length}가지 카드게임! 한 기기에서 돌려가며, 또는 각자 폰으로 실시간으로! 가족 아이디와 코인 지갑까지 있어요.</div>
         <div class="mode-tabs" role="tablist">
           <button class="mode-tab ${tab === 'local' ? 'on' : ''}" data-lobby="tab-local" role="tab">🏠 한 기기에서 <small>패스 & 플레이</small></button>
           <button class="mode-tab ${tab === 'online' ? 'on' : ''}" data-lobby="tab-online" role="tab">🌐 각자 폰으로 <small>온라인 방</small></button>
@@ -152,7 +155,7 @@ function renderLobby() {
               const persons = S.mode === 'local' ? localMembers().length : (S.online ? S.online.players.length : 0);
               const enough = persons >= g.minPlayers;
               return `<button class="game-card ${S.mode === 'guest' ? 'locked' : ''} ${enough ? '' : 'need-more'}" data-game="${g.id}" ${S.mode === 'guest' ? 'disabled' : ''}>
-                <span class="gc-top"><span class="gc-emoji">${g.emoji}</span><span class="gc-tag">${g.minPlayers}~${g.maxPlayers}명${g.betting ? ' · 코인' : ''}</span></span>
+                <span class="gc-top"><span class="gc-emoji">${g.emoji}</span><span class="gc-tag">${g.minPlayers}~${g.maxPlayers}명${g.betting ? ' · 코인' : ''}</span>${g.badge ? `<span class="gc-new">${esc(g.badge)}</span>` : ''}</span>
                 <span class="gc-name">${esc(g.name)}</span>
                 <span class="gc-desc">${esc(g.tagline)}</span>
               </button>`;
@@ -187,7 +190,7 @@ function localRoomHtml() {
   }).join('');
   const needMore = seats.length < 2;
   return `
-    <div class="panel-title"><span>👨‍👩‍👧‍👦 우리 가족 자리</span><small>${seats.length}/6명</small></div>
+    <div class="panel-title"><span>👨‍👩‍👧‍👦 우리 가족 자리</span><small>${seats.length}/${MAX_ROOM}명</small></div>
     <div class="seat-list">${rows || `<div class="empty-note">아직 앉은 사람이 없어요. 가족 계정을 앉혀 주세요!</div>`}</div>
     ${needMore ? `<div class="hint-box">💡 2명 이상 앉혀 주세요. AI 봇을 추가하면 혼자서도 바로 놀 수 있어요!</div>` : ''}
     <div class="btn-row room-btns">
@@ -226,7 +229,7 @@ function onlineRoomHtml() {
     </div>`;
   }).join('');
   return `
-    <div class="panel-title"><span>🌐 온라인 방 ${isHost ? '(내가 방장)' : '(참여 중)'}</span><small>${o.players.length}/6명</small></div>
+    <div class="panel-title"><span>🌐 온라인 방 ${isHost ? '(내가 방장)' : '(참여 중)'}</span><small>${o.players.length}/${MAX_ROOM}명</small></div>
     <div class="room-code-box">
       <div class="rc-label">방 코드 <small>(탭하면 코드만 복사)</small></div>
       <button type="button" class="rc-code rc-copy" data-lobby="copy-code" aria-label="방 코드 ${esc(o.code)} 복사" title="탭해서 방 코드만 복사">${o.code.split('').map((c) => `<span>${c}</span>`).join('')}</button>
@@ -261,7 +264,7 @@ function savedRoomBannerHtml() {
 }
 // 초대 메시지: 방 코드 + 링크를 함께 복사/공유 (#14)
 function roomInviteText(code) {
-  return `🃏 가족 카드방 초대!\n방 코드: ${code}\n👉 ${roomLink(code)}`;
+  return `🎲 놀이방 초대!\n방 코드: ${code}\n👉 ${roomLink(code)}`;
 }
 
 function onLobbyClick(e) {
@@ -302,7 +305,7 @@ function fallbackCopy(text, done) {
 }
 function shareLink(text) {
   if (navigator.share) {
-    navigator.share({ title: '🃏 가족 카드방 초대!', text }).catch(() => { /* 취소 */ });
+    navigator.share({ title: '🎲 놀이방 초대!', text }).catch(() => { /* 취소 */ });
   } else copyText(text, '초대 문구를 복사했어요! 카톡에 붙여넣으세요 📋');
 }
 
@@ -542,7 +545,7 @@ function onHostData(peerId, msg) {
   if (msg.t === 'hello') {
     const prof = msg.profile || {};
     const existing = S.online.players.find((x) => x.id === peerId);
-    if (!existing && S.online.players.length >= 6) {
+    if (!existing && S.online.players.length >= MAX_ROOM) {
       S.online.hostApi.send(peerId, { t: 'welcome', you: { id: peerId }, room: publicRoom(), full: true });
       return;
     }
@@ -647,7 +650,7 @@ function hostHandleTransfer(peerId, msg) {
 function onGuestData(msg) {
   if (!msg || typeof msg !== 'object') return;
   if (msg.t === 'welcome') {
-    if (msg.full) { toast('방이 가득 찼어요 (최대 6명)', 'warn', 3500); leaveOnlineRoom(true); return; }
+    if (msg.full) { toast(`방이 가득 찼어요 (최대 ${MAX_ROOM}명)`, 'warn', 3500); leaveOnlineRoom(true); return; }
     S.online.meId = msg.you.id;
     applyRoom(msg.room);
     const a = wallet.getActive();
@@ -1118,7 +1121,7 @@ function openAccountForm(existingId = null, opts = {}) {
   const existing = existingId ? wallet.getAccount(existingId) : null;
   let emoji = existing ? existing.emoji : '🙂';
   const body = `
-    ${opts.first ? '<div class="welcome-note">🎉 가족 카드방에 오신 걸 환영해요!<br>내 아이디를 만들면 <b>기본 100,000코인</b>을 드려요.</div>' : ''}
+    ${opts.first ? '<div class="welcome-note">🎉 놀이방에 오신 걸 환영해요!<br>내 아이디를 만들면 <b>기본 100,000코인</b>을 드려요.</div>' : ''}
     <label class="fld"><span>이름 (화면에 보여요)</span><input id="af-name" type="text" maxlength="12" placeholder="예: 아빠" value="${existing ? esc(existing.name) : ''}"></label>
     <label class="fld"><span>아이디 (한글·영문·숫자 2~12자)</span><input id="af-handle" type="text" maxlength="12" placeholder="예: 아빠, choi" value="${existing ? esc(existing.handle) : ''}"></label>
     <div class="fld"><span>프로필 이모지</span><div class="emoji-grid" id="af-emojis">${wallet.AVATARS.map((e) => `<button type="button" class="emoji-btn ${e === emoji ? 'sel' : ''}" data-emoji="${e}">${e}</button>`).join('')}</div></div>
@@ -1200,7 +1203,7 @@ function modalAccountPicker() {
   const body = `<div class="acc-list">
       ${accs.map((a) => {
         const isSeated = seated.has(a.id);
-        const dis = isSeated || S.local.seats.length >= 6;
+        const dis = isSeated || S.local.seats.length >= MAX_ROOM;
         return `<div class="acc-row"><span class="acc-av">${esc(a.emoji)}</span><span class="acc-txt"><b>${esc(a.name)}${wallet.isBanker(a.id) ? ' <span class="banker-badge" title="은행장">🏦</span>' : ''}</b> <i>@${esc(a.handle)}${a.pin ? ' 🔒' : ''}</i></span><span class="acc-bal">🪙 ${fmt(a.balance)}</span>
           <button class="btn ${isSeated ? 'btn-ghost' : 'btn-primary'} sm" data-pick="${esc(a.id)}" ${dis ? 'disabled' : ''}>${isSeated ? '앉아 있어요' : '앉히기'}</button></div>`;
       }).join('')}
@@ -1497,7 +1500,7 @@ function openGameStartModal(gameId) {
         </div>
       </details>` : ''}
       <div class="gsm-players">
-        <h4>참가자 (${playable.length}명) ${members.length > game.maxPlayers ? `<small>— 이 게임은 최대 ${game.maxPlayers}명까지만 참여해요</small>` : ''}</h4>
+        <h4>참가자 (${playable.length}명) ${members.length > game.maxPlayers ? `<small>— 정원 ${game.maxPlayers}명 · 초과 ${members.length - game.maxPlayers}명은 👀 관전 중</small>` : ''}</h4>
         <div class="gsm-plist">${playable.map((p) => `<span class="gsm-chip">${esc(p.emoji)} ${esc(p.name)}${p.isBot ? ' 🤖' : ''}${game.betting && !p.isBot ? `<i>🪙 ${fmt(memberCoins(p))}</i>` : ''}</span>`).join('')}</div>
         ${!enough ? `<div class="hint-box warn">⚠️ ${game.minPlayers}명 이상 필요해요! ${canAddBot ? 'AI 봇을 추가하면 바로 시작할 수 있어요.' : '가족이 들어오기를 기다려 주세요.'}</div>` : ''}
         ${canAddBot ? `<button type="button" class="btn btn-sage sm" data-gsm="addbot">🤖 AI 봇 추가 (${playable.length}/${game.maxPlayers})</button>` : ''}
@@ -1563,15 +1566,29 @@ function startGame(gameId, opts = {}, meta = {}) {
   const chosen = membersAll.slice(0, game.maxPlayers);
   if (chosen.length < game.minPlayers) { toast('인원이 부족해요!', 'warn'); return; }
   const players = chosen.map((m) => ({ id: m.id, name: m.name, emoji: m.emoji }));
+  const bench = membersAll.slice(game.maxPlayers).map((m) => ({ id: m.id, name: m.name, emoji: m.emoji, isBot: !!m.isBot }));
   const balances = {};
   for (const m of chosen) balances[m.id] = memberCoins(m);
-  const round = meta.rematch && S.session ? (S.session.round || 0) + 1 : 0;
+  const prev = S.session;
+  const round = meta.rematch && prev ? (prev.round || 0) + 1 : 0;
+  // 연속 게임: 전 판에 한 명이 이겼으면 그 승자가 선(먼저 시작/딜러)으로! 무승부·나가리면 기본(기존 순서 유지/순환)
+  let startSeat;
+  if (meta.rematch && prev && prev.state && prev.state.result) {
+    const ws = prev.state.result.winners || [];
+    if (ws.length === 1) {
+      const idx = chosen.findIndex((m) => m.id === ws[0]);
+      if (idx >= 0) startSeat = idx;
+    }
+  }
+  const createOpts = { ...opts, balances, round };
+  if (startSeat != null) createOpts.startSeat = startSeat;
   let state;
-  try { state = game.create(players, { ...opts, balances, round }); }
+  try { state = game.create(players, createOpts); }
   catch (err) { console.error(err); toast('게임을 시작하지 못했어요: ' + err.message, 'warn', 4000); return; }
   const s = {
     sid: ++sidSeq, gameId, game, opts: { ...opts }, round, state, view: null,
-    viewerId: null, unveiledId: null, resultApplied: false, resultModalShown: false, botTimer: null, sfxSeq: -1,
+    spectators: bench,
+    viewerId: null, unveiledId: null, resultApplied: false, resultModalShown: false, botTimer: null, revealTimer: null, pauseTimer: null, curtainDelayDone: false, sfxSeq: -1,
   };
   S.session = s; S.screen = 'game'; S.curtain = false;
   audio.play('shuffle', 0);
@@ -1583,12 +1600,16 @@ function startGame(gameId, opts = {}, meta = {}) {
 // 봇 행동 실행 — 실패(거부)하면 안전한 대체 행동을 시도해 절대 멈추지 않게 한다.
 function runBotAction(s, game, st, actorId) {
   const key = `${st.phase}|${st.curIdx ?? ''}|${actorId}|${JSON.stringify(st.turnIdx ?? '')}|${(st.log || []).length}`;
+  const before = { phase: st.phase, actor: game.actorId(st), logN: (st.log || []).length };
+  const progressed = () => st.phase !== before.phase || game.actorId(st) !== before.actor || (st.log || []).length !== before.logN;
   let a = null;
   try { a = game.bot(st); } catch (err) { console.warn('[botError]', game.id, err); }
   if (a) {
-    let r = null;
-    try { r = game.action(st, actorId, a); } catch (err) { console.warn('[botThrow]', game.id, err); r = { error: String(err && err.message) }; }
+    let r = null; let threw = null;
+    try { r = game.action(st, actorId, a); } catch (err) { console.warn('[botThrow]', game.id, err); threw = err; r = { error: String(err && err.message) }; }
     if (r && r.ok !== false && !r.error) { s.botFailKey = null; s.botFails = 0; return true; }
+    // 반환값이 undefined여도 판이 실제로 진행됐으면(재경기 재딜 등) 성공으로 본다
+    if (!threw && (r === undefined || r === null) && progressed()) { s.botFailKey = null; s.botFails = 0; return true; }
     console.warn('[botActionRejected]', game.id, r && r.error, JSON.stringify(a), 'phase=' + st.phase);
   }
   // 연속 실패 시 대체 행동으로 넘어가기 (무한 반복 방지)
@@ -1639,6 +1660,36 @@ function localSync() {
     return;
   }
   const actorId = game.actorId(st);
+  // 짝맞추기 등: 틀린 두 장을 잠깐 보여 주는 reveal 단계 — 1.2초 뒤 자동으로 뒤집고 다음 차례로
+  if (st.phase === 'reveal' && st.reveal) {
+    const rp = st.reveal.pid;
+    s.botThinking = null; s.botPendingActor = null;
+    s.viewerId = rp; s.view = game.view(st, rp); S.curtain = false;
+    renderGameScreen();
+    if (!s.revealTimer) {
+      s.revealTimer = setTimeout(() => {
+        s.revealTimer = null;
+        if (S.session !== s || S.screen !== 'game' || S.mode !== 'local' || S.session.state !== st) return;
+        game.action(st, rp, { type: 'resolve' });
+        localSync();
+      }, st.revealMs || 1200);
+    }
+    return;
+  }
+  // 고스톱: 다음 사람 가림막을 띄우기 전에 방금 판(낸 패 → 뒤집은 패 → 먹은 패)을 1.25초 천천히 보여 준다
+  if (s.unveiledId && s.unveiledId !== actorId && !s.curtainDelayDone && game.id === 'gostop' && st.phase !== 'done') {
+    s.curtainDelayDone = true;
+    s.botThinking = null; s.botPendingActor = null;
+    s.viewerId = null; s.view = game.view(st, null); S.curtain = false;
+    renderGameScreen();
+    clearTimeout(s.pauseTimer);
+    s.pauseTimer = setTimeout(() => {
+      if (S.session !== s || S.screen !== 'game' || S.mode !== 'local') return;
+      localSync();
+    }, 1250);
+    return;
+  }
+  if (s.unveiledId === actorId) s.curtainDelayDone = false;
   const members = localMembers();
   const member = members.find((m) => m.id === actorId);
   if (!member) { console.warn('actor not found', actorId); return; }
@@ -1652,11 +1703,12 @@ function localSync() {
       s.botThinking = null; s.botPendingActor = null;
       runBotAction(s, game, st, actorId);
       localSync();
-    }, 780);
+    }, game.id === 'gostop' ? 1250 : 780);
     return;
   }
   s.botThinking = null;
   if (s.unveiledId !== actorId) {
+    s.curtainDelayDone = false;
     s.unveiledId = actorId; s.viewerId = actorId; s.view = game.view(st, actorId);
     S.curtain = true;
     renderGameScreen();
@@ -1702,6 +1754,20 @@ function hostSync(s) {
   }
   broadcastViews(s);
   const actorId = game.actorId(st);
+  if (st.phase === 'reveal' && st.reveal) {
+    const rp = st.reveal.pid;
+    s.view = game.view(st, 'host');
+    renderGameScreen();
+    if (!s.revealTimer) {
+      s.revealTimer = setTimeout(() => {
+        s.revealTimer = null;
+        if (S.session !== s || S.screen !== 'game' || S.mode !== 'host' || S.session.state !== st) return;
+        game.action(st, rp, { type: 'resolve' });
+        hostSync(s);
+      }, st.revealMs || 1200);
+    }
+    return;
+  }
   const p = S.online.players.find((x) => x.id === actorId);
   s.view = game.view(st, 'host');
   renderGameScreen();
@@ -1714,7 +1780,7 @@ function hostSync(s) {
       s.botPendingActor = null;
       runBotAction(s, game, st, actorId);
       hostSync(s);
-    }, 780);
+    }, game.id === 'gostop' ? 1250 : 780);
   }
 }
 
@@ -1782,6 +1848,7 @@ function onGuestGame(msg) {
 function sendGameAction(action) {
   const s = S.session; if (!s) return;
   if (S.mode === 'local') {
+    if (!s.viewerId) return;   // 봇 생각 중 보드(관전자 뷰)에서는 입력 무시
     const r = s.game.action(s.state, s.viewerId, action);
     if (r && r.error) { toast('⚠️ ' + r.error, 'warn'); return; }
     localSync();
@@ -1790,7 +1857,9 @@ function sendGameAction(action) {
     if (r && r.error) { toast('⚠️ ' + r.error, 'warn'); return; }
     hostSync(s);
   } else if (S.mode === 'guest') {
-    if (!s.view || s.view.actorId !== S.online.meId) { toast('지금 차례가 아니에요', 'warn'); return; }
+    // 원카드! 외치기/잡기는 차례와 상관없이 누구나 누를 수 있다
+    const anyoneCall = s.gameId === 'onecard' && action.type === 'onecard';
+    if ((!s.view || s.view.actorId !== S.online.meId) && !anyoneCall) { toast('지금 차례가 아니에요', 'warn'); return; }
     S.online.guestApi.send({ t: 'action', action });
   }
 }
@@ -1821,11 +1890,19 @@ function curtainHtml(s) {
 }
 
 // ── 효과음 (#1·#7): 게임 엔진이 기록한 효과음(고스톱 view.sfx) 또는 직전 뷰와의 차이로 합성음·진동을 재생한다 ──
-const SFX_PRIORITY = ['win', 'ppeok', 'special', 'match', 'slap', 'flip', 'bonus', 'go', 'stop', 'prompt', 'naga'];
-const SFX_GENERIC_VIB = ['win', 'coinrain', 'joker', 'ppeok', 'wrong', 'alert', 'special', 'ding', 'match', 'attack', 'streak', 'deal', 'draw', 'chip', 'coin', 'fold', 'slap', 'flip', 'tap'];
+const SFX_PRIORITY = ['win', 'bisang', 'steal', 'ppeok', 'special', 'match', 'slap', 'flip', 'bonus', 'go', 'stop', 'prompt', 'naga'];
+const SFX_GENERIC_VIB = ['win', 'coinrain', 'joker', 'ppeok', 'wrong', 'alert', 'special', 'ding', 'match', 'attack', 'streak', 'deal', 'draw', 'chip', 'coin', 'fold', 'slap', 'flip', 'tap', 'stone', 'pop', 'boop', 'bisang', 'steal'];
 function emitSfx(evs, vibList) {
   if (!evs || !evs.length) return;
-  for (const [name, delay, param] of evs) audio.play(name, (delay || 0) / 1000, param);
+  for (const [name, delay, param] of evs) {
+    if (name === 'say') {   // 한국어 짧은 외침 (speechSynthesis)
+      const ms = delay || 0;
+      if (ms > 0) setTimeout(() => { try { audio.speak(param); } catch (e) { /* ignore */ } }, ms);
+      else { try { audio.speak(param); } catch (e) { /* ignore */ } }
+      continue;
+    }
+    audio.play(name, (delay || 0) / 1000, param);
+  }
   const top = (vibList || []).find((n) => evs.some((e) => e[0] === n));
   if (top) audio.vibrateFor(top);
 }
@@ -1886,6 +1963,7 @@ function playGameSfx(gameId, prev, view) {
     const a = prev.discardTop3 || []; const b = view.discardTop3 || [];
     const played = a[a.length - 1] !== b[b.length - 1];
     if (has(/원카드!|잡았다/)) add('alert', 0);
+    if (has(/원카드!|원카드 잡았어요/)) add('say', 80, '원카드!');
     if (has(/무늬를 .*바꿨어요/)) add('prompt', 0);
     if (has(/공격!|받아쳤어요/)) add('attack', 0);
     else if (has(/공격을 받아/)) add('wrong', 0);
@@ -1944,10 +2022,118 @@ function playGameSfx(gameId, prev, view) {
     const nowOpen = (view.cards || []).filter((c, i) => c.open && !(prev.cards[i] && prev.cards[i].open)).length;
     for (let k = 0; k < nowOpen; k++) add('flip', k * 70);
     if (has(/짝 맞춤/)) add('ding', 80, Math.min(4, (Number(view.pairs && view.pairs[view.me]) || 1) - 1));
-    if (has(/틀렸어요/)) add('wrong', 90);
+    if (has(/틀렸어요/)) add('boop', 90);
+    if (has(/선: .*부터 시작/)) { add('shuffle', 0); add('deal', 120); }
     if (doneNow) add('win', 80);
+  } else if (gameId === 'hula') {
+    if (has(/훌라 시작/)) { add('shuffle', 0); add('deal', 120); }
+    if (has(/덱에서 1장 뽑았어요/)) add('draw', 0);
+    if (has(/버린 패 .*가져왔어요/)) add('flip', 0);
+    if (has(/님이 .*냈어요|붙이기!/)) add('match', 0);
+    if (has(/버렸어요/)) add('slap', 0);
+    if (has(/훌라!!|스톱!/)) add('special', 0);
+    if (doneNow) { add('coinrain', 50); winOrLose(); }
+  } else if (gameId === 'sevenpoker') {
+    if (has(/세븐포커 시작/)) { add('shuffle', 0); add('deal', 100); add('deal', 220); }
+    if (has(/— [4-7]구 —/)) { add('flip', 0); add('deal', 110); }
+    if (has(/폴드/)) add('fold', 0);
+    if (has(/올인/)) { add('chip', 0); add('special', 80); }
+    else if (has(/레이즈|콜|베팅/)) add('chip', 0);
+    if (has(/체크/)) add('tap', 0);
+    if (has(/쇼다운!/)) add('flip', 0);
+    if (has(/팟을 가져갔어요/)) add('coinrain', 30);
+    if (doneNow) winOrLose();
+  } else if (gameId === 'omok') {
+    const added = (Number(view.moves) || 0) - (Number(prev.moves) || 0);
+    if (added > 0) add('stone', 0);
+    else if (added < 0) add('draw', 0);   // 무르기
+    if (view.winLine && !prev.winLine) { add('stone', 0); add('win', 120); }
+    if (has(/5목 승리|무승부/)) add('coinrain', 60);
+    if (doneNow) winOrLose();
+  } else if (gameId === 'ataxx') {
+    const mv = (Number(view.moves) || 0) - (Number(prev.moves) || 0);
+    if (mv > 0) { add('pop', 0); if (view.lastMove && view.lastMove.converted >= 2) add('streak', 80, Math.min(4, view.lastMove.converted - 1)); }
+    if (has(/건너뛰/)) add('tap', 0);
+    if (doneNow) { add('win', 80); }
   }
   emitSfx(evs, SFX_GENERIC_VIB);
+}
+
+// 포커 족보(텍사스 홀덤 · 세븐포커) — 높은 순 10단계, 미니 카드 예시 + 쉬운 설명
+const POKER_GUIDE = [
+  ['👑', '로열 스트레이트 플러시', ['10S', 'JS', 'QS', 'KS', 'AS'], '같은 무늬로 10·J·Q·K·A가 연속으로 5장 — 최강의 패!'],
+  ['🌈', '스트레이트 플러시', ['5H', '6H', '7H', '8H', '9H'], '같은 무늬로 숫자가 연속인 5장'],
+  ['🃏', '포카드', ['7S', '7H', '7D', '7C', '2S'], '같은 숫자 4장 (예: 7이 네 장)'],
+  ['🏠', '풀하우스', ['9S', '9H', '9D', '4C', '4H'], '같은 숫자 3장 + 같은 숫자 2장'],
+  ['💧', '플러시', ['AD', 'JD', '8D', '5D', '2D'], '같은 무늬 5장 (숫자는 제각각)'],
+  ['🪜', '스트레이트', ['4C', '5D', '6H', '7S', '8C'], '무늬는 상관없이 숫자가 연속인 5장'],
+  ['🎯', '트리플', ['QC', 'QH', 'QS', 'KD', '3S'], '같은 숫자 3장'],
+  ['✌️', '투페어', ['JS', 'JH', '6D', '6C', 'AS'], '같은 숫자 2장이 두 쌍'],
+  ['👥', '원페어', ['10H', '10S', 'AD', '7C', '2S'], '같은 숫자 2장'],
+  ['🔝', '하이카드', ['AS', 'QD', '9C', '6H', '3S'], '아무 족보도 없을 때 가장 높은 숫자 1장으로 승부'],
+];
+function openPokerGuide() {
+  const rows = POKER_GUIDE.map(([icon, name, cards, desc], i) => `<div class="pg-row pg-top${i === 0 ? ' pg-best' : ''}">
+      <div class="pg-rank">${i + 1}위</div>
+      <div class="pg-main">
+        <div class="pg-name">${icon} ${esc(name)}</div>
+        <div class="pg-cards">${cards.map((c) => pCard(c, { cls: 'xs' })).join('')}</div>
+        <div class="pg-desc">${esc(desc)}</div>
+      </div>
+    </div>`).join('');
+  showModal({
+    title: '📖 포커 족보 (높은 순)',
+    body: `<div class="pg-list">${rows}</div>
+      <div class="pg-foot">같은 족보끼리는 숫자가 높은 쪽이 이겨요 (A가 가장 높음). 숫자까지 같으면 무늬 ♠ &gt; ♥ &gt; ♦ &gt; ♣ 순서!</div>`,
+    className: 'poker-guide-modal',
+  });
+}
+
+// 고스톱: 아무 플레이어의 먹은 패나 상대 바닥(먹은 패)을 눌렀을 때 — 광·열끗·띠·피(쌍피·보너스)로 묶어 크게 보여 주는 모달
+function openGostopInspect(s, pid) {
+  const v = s && s.view; if (!v) return;
+  const p = (v.players || []).find((x) => x.id === pid); if (!p) return;
+  const sc = (v.scores && v.scores[pid]) || {};
+  const mode = ((v.gukjinMode || {})[pid]) || 'yeol';
+  const cards = ((v.taken || {})[pid]) || [];
+  const groups = { gwang: [], yeol: [], tti: [], pi: [] };
+  for (const c of cards) {
+    const h = getHwatu(c); if (!h) continue;
+    if (c === '9-0' && mode === 'ssangpi') groups.pi.push(c);
+    else if (h.kind === 'gwang') groups.gwang.push(c);
+    else if (h.kind === 'yeol') groups.yeol.push(c);
+    else if (h.kind === 'tti') groups.tti.push(c);
+    else groups.pi.push(c);
+  }
+  const keyOf = (c) => { const h = getHwatu(c); return (h.m || 99) * 10 + (h.idx != null ? h.idx : 0); };
+  for (const k of Object.keys(groups)) groups[k].sort((a, b) => keyOf(a) - keyOf(b));
+  const cardHtml = (c) => `<span class="gs-inspect-card">${hwatuSVG(getHwatu(c))}<small>${esc(getHwatu(c).label || '')}</small></span>`;
+  const boxes = [
+    ['🃏 광', groups.gwang, `${sc.gwang != null ? sc.gwang : groups.gwang.length}장`],
+    ['🌸 열끗', groups.yeol, `${sc.yeol != null ? sc.yeol : groups.yeol.length}장`],
+    ['🎗 띠', groups.tti, `${sc.ttiCount != null ? sc.ttiCount : groups.tti.length}장`],
+    ['💧 피 (쌍피·보너스 포함)', groups.pi, `${sc.pi != null ? sc.pi : 0}점`],
+  ];
+  const bs = ((v.bisang || {})[pid]) || [];
+  const body = `
+    <div class="gs-inspect-head">${esc(p.emoji || '🙂')} <b>${esc(p.name)}</b> 님 먹은 패 · 현재 <b>${sc.total != null ? sc.total : 0}점</b></div>
+    ${bs.length ? `<div class="gs-inspect-bisang">${bs.map((l) => `<span class="gs-bisang-badge">🚨 ${esc(l)}</span>`).join('')}</div>` : ''}
+    ${sc.parts && sc.parts.length ? `<div class="gs-parts">${esc(sc.parts.join(' + '))}</div>` : ''}
+    ${(v.gukjinSwitched || {})[pid] ? `<div class="gs-inspect-note">🃏 9월 국진은 ${mode === 'ssangpi' ? '쌍피(2피)' : '열끗'}으로 계산 중</div>` : ''}
+    ${cards.length ? boxes.map(([label, arr, cnt]) => `<div class="gs-inspect-group">
+        <div class="gs-inspect-label">${label} <b>${cnt}</b></div>
+        <div class="gs-inspect-cards">${arr.length ? arr.map(cardHtml).join('') : '<span class="empty-note">없음</span>'}</div>
+      </div>`).join('') : '<div class="empty-note">아직 먹은 패가 없어요</div>'}`;
+  showModal({ title: `🔍 ${p.name} 님 먹은 패`, body, className: 'gs-inspect-modal' });
+}
+
+// 게임 로그함은 항상 가장 최신 메시지(맨 아래)가 보이도록 자동 스크롤 (13개 게임 공통)
+function scrollGameLogs(scope) {
+  const scroller = (el) => { try { el.scrollTop = el.scrollHeight; } catch (e) { /* ignore */ } };
+  try {
+    scope.querySelectorAll('.gamelog').forEach(scroller);
+    requestAnimationFrame(() => { try { scope.querySelectorAll('.gamelog').forEach(scroller); } catch (e) { /* ignore */ } });
+  } catch (e) { /* ignore */ }
 }
 
 function renderGameScreen() {
@@ -1979,6 +2165,22 @@ function renderGameScreen() {
     console.error(err);
     root.innerHTML = `<div class="panel error-box">화면을 그리는 중 문제가 생겼어요.<br><small>${esc(err.message)}</small></div>`;
   }
+  // 정원을 넘는 참가자는 👀 관전 중 — 게임 보드는 그대로, 맨 위에 관전자 줄만 붙인다
+  const bench = s.spectators || [];
+  if (bench.length) {
+    const strip = document.createElement('div');
+    strip.className = 'gs-spectators game-spectators';
+    strip.innerHTML = `👀 관전 중 (${bench.length}명): ${bench.map((m) => `<span class="gs-bench-chip">${esc(m.emoji)} ${esc(m.name)}${m.isBot ? ' 🤖' : ''}</span>`).join(' ')} <small>이 게임 정원 ${s.game.maxPlayers}명 · 구경만 해요</small>`;
+    root.insertBefore(strip, root.firstChild);
+  }
+  // 포커 족보 보기 버튼 (텍사스 홀덤 · 세븐포커)
+  if (s.gameId === 'holdem' || s.gameId === 'sevenpoker') {
+    const gr = document.createElement('div');
+    gr.className = 'guide-row';
+    gr.innerHTML = `<button type="button" class="btn btn-ghost sm guide-btn" data-pokerguide="1">📖 족보 보기</button>`;
+    root.insertBefore(gr, root.firstChild);
+  }
+  scrollGameLogs(scr);
   playViewSfx(s, view);
   if (s.botThinking && S.mode === 'local' && view.phase !== 'done') {
     const line = root.querySelector('.turn-line');
@@ -1993,6 +2195,21 @@ function renderGameScreen() {
     </div>`;
   }
   scr.onclick = (e) => {
+    // 포커 족보 보기
+    if (e.target.closest('[data-pokerguide]')) { openPokerGuide(); return; }
+    // 고스톱: 먹은 패 누르면 크게 보기 모달
+    const ins = e.target.closest('[data-gsinspect]');
+    if (ins) { openGostopInspect(s, ins.getAttribute('data-gsinspect')); return; }
+    // 베팅 직접 입력(섯다·홀덤·세븐포커·인디언포커) — 같은 .bet-custom 칸의 숫자를 읽어 레이즈로 보낸다
+    const bc = e.target.closest('[data-bet-custom]');
+    if (bc) {
+      const wrap = bc.closest('.bet-custom');
+      const inp = wrap && wrap.querySelector('input');
+      const amt = Math.round(Number(inp && inp.value) || 0);
+      if (amt < 1) { toast('레이즈 금액을 입력해 주세요', 'warn'); if (inp) inp.focus(); return; }
+      sendGameAction({ type: 'raise', amount: amt });
+      return;
+    }
     const t = e.target.closest('[data-g]'); if (!t) return;
     const g = t.dataset.g;
     if (g === 'back') confirmBackToLobby();
@@ -2021,7 +2238,7 @@ function confirmBackToLobby() {
 
 function backToLobby() {
   const s = S.session;
-  if (s) clearTimeout(s.botTimer);
+  if (s) { clearTimeout(s.botTimer); clearTimeout(s.revealTimer); clearTimeout(s.pauseTimer); }
   if (S.mode === 'host' && S.online && S.online.hostApi) {
     S.online.hostApi.broadcast({ t: 'lobby' });
     S.online.hostApi.broadcast({ t: 'toast', text: '🏠 방장이 로비로 돌아왔어요', kind: 'info' });
@@ -2085,7 +2302,7 @@ function openJoinConfirm(code) {
   const acc = wallet.getActive();
   const body = `<div class="modal-note">🌐 <b>${esc(code)}</b> 방에 초대받았어요!<br>${acc ? `현재 아이디 <b>${esc(acc.name)}</b> (@${esc(acc.handle)}) · 🪙 ${fmt(acc.balance)}코인으로 참여해요.` : '먼저 가족 아이디를 만들어요.'}</div>
     <div class="btn-row"><button class="btn btn-ghost" data-jc="cancel">나중에</button><button class="btn btn-primary big" data-jc="join">방 들어가기 🚪</button></div>`;
-  const m = showModal({ title: '가족 카드방 초대', emoji: '💌', body });
+  const m = showModal({ title: '놀이방 초대', emoji: '💌', body });
   m.body.onclick = (e) => {
     const t = e.target.closest('[data-jc]'); if (!t) return;
     m.close();

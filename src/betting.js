@@ -1,5 +1,39 @@
-// betting.js — 여러 베팅 게임(섯다·홀덤·인디언포커)이 함께 쓰는 베팅 라운드 도우미
+// betting.js — 여러 베팅 게임(섯다·홀덤·인디언포커·세븐포커)이 함께 쓰는 베팅 라운드 도우미
 // 각 게임 state가 st.ids / st.stack / st.contrib / st.folded / st.rbet / st.bet 형태를 유지하면 동작한다.
+import { esc } from './core.js';
+
+export const QUICK_RAISES = [1000, 5000, 10000, 50000];
+
+// 베팅 버튼 UI(섯다·홀덤·세븐포커·인디언포커 공용)
+// 체크/다이/콜/올인 + 빠른 레이즈(+1,000·+5,000·+10,000·+50,000 — 잔액에 맞게 조정) + 직접 입력 숫자칸
+// data-bet-custom 버튼은 app.js가 같은 .bet-custom 칸의 input 값을 읽어 {type:'raise', amount}로 보낸다.
+export function betControlsHtml(view, me, opts = {}) {
+  const foldLabel = opts.foldLabel || '다이';
+  const need = Math.max(0, Number(view.toCall) || 0);
+  const stack = Math.max(0, Number((view.stack || {})[me]) || 0);
+  const canCheck = need === 0;
+  const canRaise = stack > need;
+  const maxBy = Math.max(0, stack - need);
+  const half = Math.max(0, Number(view.halfRaise != null ? view.halfRaise : view.raiseAmt) || 0);
+  const act = (o) => `data-act='${esc(JSON.stringify(o))}'`;
+  const presets = [];
+  if (canRaise) for (const p of QUICK_RAISES) { const v = Math.min(p, maxBy); if (v >= 1 && !presets.includes(v)) presets.push(v); }
+  return `<div class="btn-row bet-main-row">
+      ${canCheck
+        ? `<button class="btn btn-ghost" ${act({ type: 'check' })}>체크</button>`
+        : `<button class="btn btn-ghost" ${act({ type: 'fold' })}>${esc(foldLabel)}</button>
+           <button class="btn btn-primary" ${act({ type: 'call' })}>콜 ${Math.min(need, stack).toLocaleString()}</button>`}
+      <button class="btn btn-sage" ${canRaise && half > 0 ? '' : 'disabled'} ${act({ type: 'raise' })}>${canCheck ? '베팅' : '하프'} +${half.toLocaleString()}</button>
+      <button class="btn btn-peach" ${stack > 0 ? '' : 'disabled'} ${act({ type: 'allin' })}>올인 ${stack.toLocaleString()}</button>
+    </div>
+    ${canRaise ? `<div class="bet-quick-wrap">
+      <div class="bet-quick-row"><span class="bet-quick-label">빠른 레이즈</span>${presets.map((v) => `<button class="chip-btn bet-quick" ${act({ type: 'raise', amount: v })}>+${v.toLocaleString()}</button>`).join('')}</div>
+      <div class="bet-custom">
+        <input class="bet-custom-inp" type="number" inputmode="numeric" min="1" step="100" max="${maxBy}" placeholder="직접 입력 (최대 +${maxBy.toLocaleString()})" aria-label="레이즈 금액 직접 입력">
+        <button class="btn btn-sage sm" data-bet-custom="1">＋ 베팅</button>
+      </div>
+    </div>` : ''}`;
+}
 
 export function startRound(st, { actorIdx, cur = 0, minRaise }) {
   st.bet = { cur, actorIdx, minRaise, acted: {}, over: false };
