@@ -1,0 +1,263 @@
+// wallet.js — 가족 아이디(계정) + 가상 게임 머니(코인) 지갑 (기기 localStorage 저장, 서버 없음)
+const KEY = 'fcr_wallet_v1';
+const ACTIVE_KEY = 'fcr_active_account';
+
+export const START_BALANCE = 100000;
+export const REFILL_THRESHOLD = 10000;
+export const REFILL_AMOUNT = 50000;
+export const WIN_BONUS = 3000;
+export const AVATARS = ['👨', '👩', '👧', '👦', '👵', '👴', '👶', '🦊', '🐻', '🐼', '🐯', '🐶', '🐱', '🐰', '🌟', '🍓', '🍑', '🍀', '🎈', '🚀'];
+
+let state = null;
+const listeners = new Set();
+
+function load(force = false) {
+  if (state && !force) return state;
+  try { state = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { state = null; }
+  if (!state || !Array.isArray(state.accounts)) state = { version: 1, accounts: [], activeId: null };
+  return state;
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* 저장 실패(사생활 모드 등)는 조용히 무시 */ }
+  emit();
+}
+function emit() { listeners.forEach((fn) => { try { fn(); } catch (e) { console.error(e); } }); }
+export function onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+export function reload() { state = null; load(true); emit(); }
+
+export function accounts() { return load().accounts; }
+export function getAccount(id) { if (!id) return null; return accounts().find((a) => a.id === id) || null; }
+export function findByHandle(handle) {
+  const h = String(handle || '').toLowerCase();
+  return accounts().find((a) => a.id.toLowerCase() === h) || null;
+}
+export function getActiveId() {
+  let sid = null;
+  try { sid = sessionStorage.getItem(ACTIVE_KEY); } catch (e) { /* ignore */ }
+  const st = load();
+  if (sid && st.accounts.some((a) => a.id === sid)) return sid;
+  if (st.activeId && st.accounts.some((a) => a.id === st.activeId)) return st.activeId;
+  return st.accounts[0] ? st.accounts[0].id : null;
+}
+export function getActive() { return getAccount(getActiveId()); }
+export function setActive(id) {
+  const st = load();
+  if (!st.accounts.some((a) => a.id === id)) return false;
+  st.activeId = id;
+  try { sessionStorage.setItem(ACTIVE_KEY, id); } catch (e) { /* ignore */ }
+  save();
+  return true;
+}
+
+export function validateHandle(handle) {
+  const h = String(handle || '').trim().replace(/^@/, '');
+  if (!h) return '아이디를 입력해 주세요.';
+  if (!/^[가-힣A-Za-z0-9_]{2,12}$/.test(h)) return '아이디는 한글·영문·숫자 2~12자로 만들어 주세요.';
+  if (findByHandle(h)) return '이미 있는 아이디예요.';
+  return null;
+}
+
+function pushTx(acc, tx) {
+  acc.tx.unshift(tx);
+  if (acc.tx.length > 80) acc.tx.length = 80;
+}
+
+export function createAccount({ handle, name, emoji, pin = '' }) {
+  const h = String(handle || '').trim().replace(/^@/, '');
+  const err = validateHandle(h);
+  if (err) return { ok: false, error: err };
+  const nm = String(name || '').trim() || h;
+  const p = String(pin || '').trim();
+  if (p && !/^\d{4}$/.test(p)) return { ok: false, error: 'PIN은 숫자 4자리로 입력하거나 비워 두세요.' };
+  const st = load();
+  const acc = {
+    id: h, handle: h, name: nm, emoji: emoji || '🙂', pin: p,
+    balance: START_BALANCE, createdAt: Date.now(), tx: [],
+  };
+  pushTx(acc, { ts: Date.now(), delta: START_BALANCE, type: 'initial', memo: '가입 축하! 기본 코인', peer: null, bal: START_BALANCE });
+  st.accounts.push(acc);
+  if (!st.activeId) st.activeId = h;
+  save();
+  return { ok: true, account: acc };
+}
+
+export function updateAccount(id, patch = {}) {
+  const acc = getAccount(id);
+  if (!acc) return { ok: false, error: '계정을 찾을 수 없어요.' };
+  if (patch.name !== undefined) acc.name = String(patch.name).trim() || acc.handle;
+  if (patch.emoji !== undefined) acc.emoji = patch.emoji || acc.emoji;
+  if (patch.pin !== undefined) {
+    const p = String(patch.pin || '').trim();
+    if (p && !/^\d{4}$/.test(p)) return { ok: false, error: 'PIN은 숫자 4자리로 입력해 주세요.' };
+    acc.pin = p;
+  }
+  if (patch.handle !== undefined && patch.handle !== acc.handle) {
+    const h = String(patch.handle).trim().replace(/^@/, '');
+    if (!/^[가-힣A-Za-z0-9_]{2,12}$/.test(h)) return { ok: false, error: '아이디는 한글·영문·숫자 2~12자로 만들어 주세요.' };
+    const dup = findByHandle(h);
+    if (dup && dup.id !== acc.id) return { ok: false, error: '이미 있는 아이디예요.' };
+    const old = acc.id;
+    acc.id = h; acc.handle = h;
+    const st = load();
+    if (st.activeId === old) st.activeId = h;
+    try { if (sessionStorage.getItem(ACTIVE_KEY) === old) sessionStorage.setItem(ACTIVE_KEY, h); } catch (e) { /* ignore */ }
+  }
+  save();
+  return { ok: true, account: acc };
+}
+
+export function deleteAccount(id) {
+  const st = load();
+  const i = st.accounts.findIndex((a) => a.id === id);
+  if (i < 0) return false;
+  st.accounts.splice(i, 1);
+  if (st.activeId === id) st.activeId = st.accounts[0] ? st.accounts[0].id : null;
+  try { if (sessionStorage.getItem(ACTIVE_KEY) === id) sessionStorage.removeItem(ACTIVE_KEY); } catch (e) { /* ignore */ }
+  save();
+  return true;
+}
+
+export function balanceOf(id) { const a = getAccount(id); return a ? a.balance : 0; }
+
+export function verifyPin(id, pin) {
+  const a = getAccount(id);
+  if (!a) return false;
+  if (!a.pin) return true;
+  return String(pin || '') === a.pin;
+}
+
+export function applyDelta(id, delta, memo = '', type = 'game', peer = null) {
+  const acc = getAccount(id);
+  if (!acc) return { ok: false, error: '계정 없음', delta: 0, balance: 0 };
+  let d = Math.round(Number(delta) || 0);
+  if (d < 0 && -d > acc.balance) d = -acc.balance;
+  acc.balance += d;
+  pushTx(acc, { ts: Date.now(), delta: d, type, memo, peer, bal: acc.balance });
+  save();
+  return { ok: true, delta: d, balance: acc.balance };
+}
+
+export function grant(id, amount, memo = '', type = 'bonus', peer = null) {
+  const amt = Math.round(Number(amount) || 0);
+  if (amt <= 0) return { ok: false, error: '금액을 확인해 주세요.' };
+  return applyDelta(id, amt, memo, type, peer);
+}
+
+export function transfer({ from, to, amount, memo = '' }) {
+  const amt = Math.round(Number(amount) || 0);
+  const a = getAccount(from), b = getAccount(to);
+  if (!a || !b) return { ok: false, error: '보내는 사람이나 받는 사람을 찾을 수 없어요.' };
+  if (a.id === b.id) return { ok: false, error: '자기 자신에게는 보낼 수 없어요.' };
+  if (!Number.isFinite(amt) || amt < 1) return { ok: false, error: '보낼 금액을 1코인 이상 입력해 주세요.' };
+  if (amt > a.balance) return { ok: false, error: '잔액이 부족해요.' };
+  a.balance -= amt;
+  b.balance += amt;
+  const m = String(memo || '').slice(0, 24);
+  pushTx(a, { ts: Date.now(), delta: -amt, type: 'send', memo: m, peer: b.name, bal: a.balance });
+  pushTx(b, { ts: Date.now(), delta: amt, type: 'receive', memo: m, peer: a.name, bal: b.balance });
+  save();
+  return { ok: true, amount: amt, balance: a.balance, fromName: a.name, toName: b.name };
+}
+
+// 온라인 방에서 다른 기기로 보낸 코인 반영 (보냄/받음)
+export function applyExternalSend(id, amount, toName, memo = '') {
+  const a = getAccount(id);
+  const amt = Math.round(Number(amount) || 0);
+  if (!a) return { ok: false, error: '계정 없음' };
+  if (amt < 1) return { ok: false, error: '금액 오류' };
+  if (amt > a.balance) return { ok: false, error: '잔액이 부족해요.' };
+  a.balance -= amt;
+  pushTx(a, { ts: Date.now(), delta: -amt, type: 'send', memo, peer: toName, bal: a.balance });
+  save();
+  return { ok: true, balance: a.balance };
+}
+
+export function applyExternalReceive(id, amount, fromName, memo = '', type = 'receive') {
+  const a = getAccount(id);
+  const amt = Math.round(Number(amount) || 0);
+  if (!a || amt < 1) return { ok: false, error: '계정 없음' };
+  a.balance += amt;
+  pushTx(a, { ts: Date.now(), delta: amt, type, memo, peer: fromName, bal: a.balance });
+  save();
+  return { ok: true, balance: a.balance };
+}
+
+export function canRefill(id) { const a = getAccount(id); return !!a && a.balance < REFILL_THRESHOLD; }
+
+export function claimRefill(id) {
+  const a = getAccount(id);
+  if (!a) return { ok: false, error: '계정 없음' };
+  if (a.balance >= REFILL_THRESHOLD) return { ok: false, error: `잔액이 ${REFILL_THRESHOLD.toLocaleString()}코인 미만일 때만 받을 수 있어요.` };
+  a.balance += REFILL_AMOUNT;
+  pushTx(a, { ts: Date.now(), delta: REFILL_AMOUNT, type: 'refill', memo: '무료 파산 리필', peer: null, bal: a.balance });
+  save();
+  return { ok: true, amount: REFILL_AMOUNT, balance: a.balance };
+}
+
+export function txList(id) { const a = getAccount(id); return a ? a.tx : []; }
+
+// --- 백업 / 복원 코드 ---
+function b64encode(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  bytes.forEach((b) => { bin += String.fromCharCode(b); });
+  return btoa(bin);
+}
+function b64decode(b64) {
+  const bin = atob(b64.replace(/\s+/g, ''));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+export function exportBackup(ids = null) {
+  const list = (ids ? ids.map(getAccount).filter(Boolean) : accounts()).map((a) => ({
+    handle: a.handle, name: a.name, emoji: a.emoji, pin: a.pin || '', balance: a.balance,
+  }));
+  const payload = { app: 'family-card-room', v: 1, exportedAt: new Date().toISOString(), accounts: list };
+  return 'FCRW1-' + b64encode(JSON.stringify(payload));
+}
+
+export function importBackup(code) {
+  let raw = String(code || '').trim();
+  if (raw.startsWith('FCRW1-')) raw = raw.slice(6);
+  let payload;
+  try { payload = JSON.parse(b64decode(raw)); } catch (e) { return { ok: false, error: '백업 코드를 읽을 수 없어요. 코드를 다시 확인해 주세요.' }; }
+  if (!payload || payload.app !== 'family-card-room' || !Array.isArray(payload.accounts)) {
+    return { ok: false, error: '가족 카드방 백업 코드가 아니에요.' };
+  }
+  const st = load();
+  const added = [], updated = [];
+  for (const item of payload.accounts) {
+    const h = String(item.handle || '').trim().replace(/^@/, '');
+    if (!/^[가-힣A-Za-z0-9_]{2,12}$/.test(h)) continue;
+    const bal = Math.max(0, Math.round(Number(item.balance) || 0));
+    const ex = st.accounts.find((a) => a.id.toLowerCase() === h.toLowerCase());
+    if (ex) {
+      const diff = bal - ex.balance;
+      ex.balance = bal;
+      if (item.name) ex.name = String(item.name).slice(0, 16);
+      if (item.emoji) ex.emoji = item.emoji;
+      if (item.pin) ex.pin = String(item.pin);
+      pushTx(ex, { ts: Date.now(), delta: diff, type: 'backup', memo: '백업 코드로 복원', peer: null, bal: ex.balance });
+      updated.push(ex.name);
+    } else {
+      const acc = {
+        id: h, handle: h, name: String(item.name || h).slice(0, 16), emoji: item.emoji || '🙂',
+        pin: /^\d{4}$/.test(String(item.pin || '')) ? String(item.pin) : '', balance: bal, createdAt: Date.now(), tx: [],
+      };
+      pushTx(acc, { ts: Date.now(), delta: bal, type: 'backup', memo: '백업 코드에서 복원', peer: null, bal });
+      st.accounts.push(acc);
+      if (!st.activeId) st.activeId = acc.id;
+      added.push(acc.name);
+    }
+  }
+  save();
+  return { ok: true, added, updated };
+}
+
+export function resetAll() {
+  state = { version: 1, accounts: [], activeId: null };
+  try { localStorage.removeItem(KEY); sessionStorage.removeItem(ACTIVE_KEY); } catch (e) { /* ignore */ }
+  emit();
+}

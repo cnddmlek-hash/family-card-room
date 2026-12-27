@@ -1,0 +1,20 @@
+{
+  "name": "가족 카드방 — 가족 카드게임",
+  "short_name": "가족 카드방",
+  "description": "고스톱·섯다·원카드·홀덤·블랙잭 등 9가지 카드게임을 한 기기에서 돌려가며, 또는 각자 폰으로 실시간으로! 가족 아이디와 코인 지갑도 있어요.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#FFF7EC",
+  "theme_color": "#FF7A6B",
+  "lang": "ko",
+  "categories": ["games", "entertainment"],
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "./icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
