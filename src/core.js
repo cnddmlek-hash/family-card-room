@@ -74,11 +74,16 @@ export function latestLog(log) {
   return log[log.length - 1];
 }
 
-export const BOT_PROFILES = [
-  { name: '또리', emoji: '🐶' },
-  { name: '콩이', emoji: '🐱' },
-  { name: '호두', emoji: '🐿️' },
-  { name: '보리', emoji: '🐻' },
-  { name: '모찌', emoji: '🐰' },
-  { name: '밤이', emoji: '🦊' },
-];
+// fcr-v8: AI 봇 이름·이모지 풀 — 봇을 추가/다시 뽑을 때마다 겹치지 않게 랜덤으로 고른다
+export const BOT_NAMES = ['콩이', '호두', '또리', '두부', '모찌', '보리', '율무', '감자', '초코', '밤이', '구름', '단비', '라떼', '몽실', '새벽', '시루', '알밤', '연두', '인절미', '자두', '체리', '쿠키', '토리', '포도', '하늘', '호빵', '달곰', '복순', '루루', '마루'];
+export const BOT_EMOJIS = ['🐶', '🐱', '🐿️', '🐻', '🐰', '🦊', '🐹', '🐼', '🐨', '🐯', '🦁', '🐸', '🐵', '🐧', '🐥', '🦉', '🐢', '🐙', '🦄', '🐝', '🐳', '🦖', '🌰', '🍀', '🍑', '🍓', '🍞', '🥟', '🍙', '⭐'];
+export const BOT_PROFILES = BOT_NAMES.map((name, i) => ({ name, emoji: BOT_EMOJIS[i % BOT_EMOJIS.length] }));
+
+// 현재 방에 없는 이름 중에서 랜덤 선택 (이모지도 매번 랜덤 조합)
+export function pickBotProfile(usedNames) {
+  const used = usedNames instanceof Set ? usedNames : new Set(usedNames || []);
+  const free = BOT_NAMES.filter((n) => !used.has(n));
+  const rnd = (arr) => arr[Math.floor(Math.random() * arr.length)];
+  const name = free.length ? rnd(free) : `봇${Math.floor(Math.random() * 900 + 100)}`;
+  return { name, emoji: rnd(BOT_EMOJIS) };
+}

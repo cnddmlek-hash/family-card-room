@@ -1023,3 +1023,51 @@ button.rc-code.rc-copy:active span { transform: translateY(2px); box-shadow: 0 1
   .chat-input { height: 34px; font-size: 13px; }
   .chat-send { height: 34px; padding: 0 10px; font-size: 12.5px; }
 }
+
+/* ============================================================
+   fcr-v8 — 고스톱 광팔기 직접 선택 · 진행 속도 · AI 봇 랜덤 대사
+   ============================================================ */
+.gs-gs-board { display: flex; flex-direction: column; gap: 8px; }
+.gs-gs-head { text-align: center; }
+.gs-gs-title { font-size: 20px; font-weight: 900; color: #FFE9A8; text-shadow: 0 2px 0 rgba(60, 30, 0, .35); }
+.gs-gs-sub { font-size: 12.5px; font-weight: 700; color: #F1EFD9; line-height: 1.5; margin-top: 2px; }
+.gs-gs-count { display: inline-block; margin-top: 6px; background: rgba(255, 250, 240, .94); color: var(--ink); border-radius: 999px; padding: 3px 12px; font-size: 12.5px; font-weight: 800; box-shadow: 0 2px 6px rgba(0, 0, 0, .18); }
+.gs-gs-count b { color: #B4481A; }
+.gs-gs-list { display: flex; flex-direction: column; gap: 5px; }
+.gs-gs-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; background: rgba(255, 250, 240, .92); border-radius: 12px; padding: 5px 8px; border: 2px solid transparent; box-shadow: 0 2px 6px rgba(0, 0, 0, .12); }
+.gs-gs-row.on { border-color: #FFC94D; }
+.gs-gs-row.me { background: #FFF4D9; }
+.gs-gs-row.done { opacity: .92; }
+.gs-gs-who { display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 800; color: var(--ink); min-width: 0; flex: 1; }
+.gs-gs-who .pav { font-size: 18px; }
+.gs-gs-who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 84px; }
+.gs-gs-chip { font-size: 10.5px; font-weight: 900; border-radius: 999px; padding: 2px 7px; white-space: nowrap; }
+.gs-gs-chip.play { background: #E3F4E6; color: #1E6B3A; border: 1.5px solid #7CC491; }
+.gs-gs-chip.sell { background: #FFE8DC; color: #9A3A12; border: 1.5px solid #F0A27A; }
+.gs-gs-chip.wait { background: #F1ECE3; color: #7A6A5A; border: 1.5px solid #DCCFBE; }
+.gs-gs-prev { display: flex; gap: 3px; }
+.gs-gs-prev .hcard.gs-gs-card { --hcard-w: 30px; }
+.gs-gs-prev.backs { opacity: .75; }
+.gs-gs-mine { background: linear-gradient(160deg, #FFF8E1, #FFE9A8); border-radius: 16px; padding: 8px 10px 10px; text-align: center; box-shadow: 0 0 0 2px #F2B705 inset, 0 4px 14px rgba(120, 70, 10, .22); }
+.gs-gs-mine-title { font-size: 13px; font-weight: 900; color: #6B3A00; }
+.gs-gs-mine-title small { font-size: 10.5px; font-weight: 700; color: #8A5A28; }
+.gs-gs-mine-cards { display: flex; justify-content: center; gap: 10px; margin-top: 6px; }
+.gs-gs-bigcard { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; }
+.gs-gs-bigcard .hcard { --hcard-w: 72px; }
+.gs-gs-bigcard small { font-size: 11px; font-weight: 800; color: #6B3A00; }
+.gs-gs-choose { background: rgba(255, 250, 240, .96); border-radius: 14px; padding: 8px 8px 6px; text-align: center; box-shadow: 0 3px 10px rgba(0, 0, 0, .18); }
+.gs-gs-ask { font-size: 14px; font-weight: 900; color: var(--ink); margin-bottom: 6px; }
+.gs-gs-btns { display: flex; gap: 8px; }
+.gs-gs-btns .btn { flex: 1 1 0; min-width: 0; font-size: 14.5px; padding: 0 8px; }
+.gs-gs-note { font-size: 11px; font-weight: 800; color: #8A5A28; margin-top: 5px; }
+.gs-banner-gwangSell { background: linear-gradient(160deg, #FFB43B 0%, #FF6A3D 45%, #B4251A 100%); }
+.gs-banner-gwangPlay { background: linear-gradient(160deg, #7ED99A 0%, #2E9E62 48%, #1B6B42 100%); border-color: #E7FFEF; }
+.gs-board .gs-gs-sub, .gs-board .gs-gs-title { color: #FFF6DA; }
+@media (max-width: 360px) {
+  .gs-gs-bigcard .hcard { --hcard-w: 60px; }
+  .gs-gs-btns .btn { font-size: 13px; }
+}
+/* 게임 중 빠른 설정 버튼 (상단바) */
+.qset-note { font-size: 12px; font-weight: 700; color: var(--ink2); margin: 4px 0 8px; line-height: 1.5; }
+.qset-row { margin-bottom: 10px; }
+.qset-row h4 { font-size: 13px; font-weight: 900; margin: 0 0 5px; }

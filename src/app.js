@@ -1,5 +1,5 @@
 // app.js — 가족 카드방 메인 컨트롤러 (로비 · 지갑 · 게임 진행 · 온라인 방 · 결과 정산)
-import { esc, fmt, uid, timeAgo, BOT_PROFILES, logHtml } from './core.js';
+import { esc, fmt, uid, timeAgo, BOT_PROFILES, logHtml, shuffle, pickBotProfile } from './core.js';
 import { toast, showModal, closeAllModals, hasOpenModal, closeTopModal } from './ui.js';
 import * as audio from './audio.js';
 import * as wallet from './wallet.js';
@@ -67,20 +67,38 @@ function addSeatForAccount(accountId) {
 function addBotLocal() {
   if (S.local.seats.length >= MAX_ROOM) { toast(`자리는 최대 ${MAX_ROOM}명까지예요`, 'warn'); return false; }
   const used = new Set(S.local.seats.filter((s) => s.bot).map((s) => s.bot.name));
-  const prof = BOT_PROFILES.find((b) => !used.has(b.name)) || { name: '봇' + (S.local.seats.length + 1), emoji: '🤖' };
+  const prof = pickBotProfile(used);
   S.local.seats.push({ id: nextSeatId(), bot: { name: prof.name, emoji: prof.emoji } });
   saveLocal();
   return true;
 }
+// 🤖 봇 다시 뽑기: 기존 봇을 모두 빼고 같은 수만큼 새 이름·새 이모지로 다시 채운다
+function rerollBotsLocal() {
+  const n = S.local.seats.filter((s) => s.bot).length;
+  if (!n) return 0;
+  S.local.seats = S.local.seats.filter((s) => !s.bot);
+  for (let i = 0; i < n; i++) addBotLocal();
+  saveLocal();
+  return n;
+}
 function addBotHost() {
   if (!S.online) return false;
   if (S.online.players.length >= MAX_ROOM) { toast(`방 인원은 최대 ${MAX_ROOM}명까지예요`, 'warn'); return false; }
-  const used = new Set(S.online.players.map((p) => p.name));
-  const prof = BOT_PROFILES.find((b) => !used.has(b.name)) || { name: '봇' + (S.online.players.length + 1), emoji: '🤖' };
+  const used = new Set(S.online.players.filter((p) => p.isBot).map((p) => p.name));
+  const prof = pickBotProfile(used);
   let n = 1; while (S.online.players.some((p) => p.id === 'bot' + n)) n++;
   S.online.players.push({ id: 'bot' + n, name: prof.name, emoji: prof.emoji, handle: '', coins: BOT_STACK, isHost: false, isBot: true, connected: true });
   broadcastRoom();
   return true;
+}
+function rerollBotsHost() {
+  if (!S.online) return 0;
+  const n = S.online.players.filter((p) => p.isBot).length;
+  if (!n) return 0;
+  S.online.players = S.online.players.filter((p) => !p.isBot);
+  for (let i = 0; i < n; i++) addBotHost();
+  broadcastRoom();
+  return n;
 }
 function participants() {
   if (S.mode === 'local') return localMembers();
@@ -204,6 +222,7 @@ function localRoomHtml() {
     <div class="btn-row room-btns">
       <button class="btn btn-primary" data-lobby="seat-add">＋ 가족 계정 앉히기</button>
       <button class="btn btn-sage" data-lobby="bot-add">🤖 AI 봇 추가</button>
+      ${seats.some((s) => s.bot) ? '<button class="btn btn-peach" data-lobby="bot-reroll">🎲 봇 다시 뽑기</button>' : ''}
     </div>
     <div class="room-foot">
       <button class="btn btn-ghost" data-lobby="wallet">💰 지갑 · 코인 나누기</button>
@@ -265,6 +284,7 @@ function onlineRoomHtml() {
     <div class="seat-list">${players}</div>
     ${isHost ? `<div class="btn-row room-btns">
         <button class="btn btn-sage" data-lobby="bot-add">🤖 AI 봇 추가</button>
+        ${o.players.some((p) => p.isBot) ? '<button class="btn btn-peach" data-lobby="bot-reroll">🎲 봇 다시 뽑기</button>' : ''}
         <button class="btn btn-peach" data-lobby="bonus">👑 방장 보너스</button>
       </div>` : `<div class="hint-box">💡 ${S.session && S.screen === 'game' ? '' : '방장님이 게임을 고르면 자동으로 시작돼요!'}</div>`}
     <div class="room-foot">
@@ -298,6 +318,10 @@ function onLobbyClick(e) {
   else if (cmd === 'seat-add') modalAccountPicker();
   else if (cmd === 'bot-add') { if (S.mode === 'host') { if (addBotHost()) { toast('🤖 AI 봇이 들어왔어요!'); renderLobby(); } } else if (addBotLocal()) { toast('🤖 AI 봇이 앉았어요!'); renderLobby(); } }
   else if (cmd === 'bot-remove') { if (S.mode === 'host' && S.online) { S.online.players = S.online.players.filter((p) => p.id !== t.dataset.id); broadcastRoom(); renderLobby(); } }
+  else if (cmd === 'bot-reroll') {
+    if (S.mode === 'host') { const n = rerollBotsHost(); if (n) { toast(`🎲 봇 ${n}명을 새 이름으로 다시 뽑았어요!`); renderLobby(); } }
+    else if (S.mode === 'local') { const n = rerollBotsLocal(); if (n) { toast(`🎲 봇 ${n}명을 새 이름으로 다시 뽑았어요!`); renderLobby(); } }
+  }
   else if (cmd === 'seat-remove') { S.local.seats = S.local.seats.filter((s) => s.id !== t.dataset.id); saveLocal(); renderLobby(); }
   else if (cmd === 'wallet') openWalletModal();
   else if (cmd === 'banker') { openWalletModal(); tryOpenBankerTab(); }
@@ -1917,6 +1941,7 @@ function optionSummary(game, opts) {
   const parts = [];
   for (const o of game.options || []) {
     if (o.house) continue; // 우리 집 규칙 금액은 상단바에 다 적지 않는다
+    if (o.hideSummary) continue; // 진행 속도·광팔기 방식 같은 부가 설정은 ⚙️ 버튼으로 확인
     if (o.choices) {
       const c = o.choices.find((x) => x.v === opts[o.key]);
       if (c) parts.push(`${o.label} ${c.label}`);
@@ -2020,13 +2045,23 @@ function requestStart(gameId, opts) {
 function startGame(gameId, opts = {}, meta = {}) {
   const game = GAME_BY_ID[gameId];
   const membersAll = participants();
-  const chosen = membersAll.slice(0, game.maxPlayers);
-  if (chosen.length < game.minPlayers) { toast('인원이 부족해요!', 'warn'); return; }
+  const chosenBase = membersAll.slice(0, game.maxPlayers);
+  if (chosenBase.length < game.minPlayers) { toast('인원이 부족해요!', 'warn'); return; }
+  const prev = S.session;
+  // fcr-v8: 새 판(로비에서 게임 시작·첫 판·새 방)은 참가자 순서를 무작위로 섞는다 — 매번 같은 사람이 선이 되지 않게!
+  // 연속 판(한 판 더)은 전 판 순서를 유지하고 전 판 승자를 선(startSeat)으로 한다.
+  let chosen;
+  if (meta.rematch && prev && Array.isArray(prev.order) && prev.order.length) {
+    const byId = new Map(chosenBase.map((m) => [m.id, m]));
+    chosen = prev.order.map((id) => byId.get(id)).filter(Boolean);
+    for (const m of chosenBase) if (!chosen.includes(m)) chosen.push(m);
+  } else {
+    chosen = shuffle(chosenBase.slice());
+  }
   const players = chosen.map((m) => ({ id: m.id, name: m.name, emoji: m.emoji }));
   const bench = membersAll.slice(game.maxPlayers).map((m) => ({ id: m.id, name: m.name, emoji: m.emoji, isBot: !!m.isBot }));
   const balances = {};
   for (const m of chosen) balances[m.id] = memberCoins(m);
-  const prev = S.session;
   const round = meta.rematch && prev ? (prev.round || 0) + 1 : 0;
   // 연속 게임: 전 판에 한 명이 이겼으면 그 승자가 선(먼저 시작/딜러)으로! 무승부·나가리면 기본(기존 순서 유지/순환)
   let startSeat;
@@ -2044,6 +2079,7 @@ function startGame(gameId, opts = {}, meta = {}) {
   catch (err) { console.error(err); toast('게임을 시작하지 못했어요: ' + err.message, 'warn', 4000); return; }
   const s = {
     sid: ++sidSeq, gameId, game, opts: { ...opts }, round, state, view: null,
+    order: players.map((p) => p.id),
     spectators: bench,
     viewerId: null, unveiledId: null, resultApplied: false, resultModalShown: false, botTimer: null, revealTimer: null, pauseTimer: null, curtainDelayDone: false, flipPauseKey: null, sfxSeq: -1,
   };
@@ -2052,6 +2088,29 @@ function startGame(gameId, opts = {}, meta = {}) {
   closeAllModals();
   if (S.mode === 'local') localSync();
   else if (S.mode === 'host') hostSync(s);
+}
+
+// ---------- 고스톱 진행 속도 프리셋 (fcr-v8) ----------
+// slow = 🐢 아주 느리게(부모님 모드, 기본의 ×1.5) / normal = 🌸 여유 있게(기본) / fast = ⚡ 빠르게(fcr-v7 정도)
+//  flipPause: 뒤집은 패로 먹은 턴 멈춤 / botTurn: 봇 손패 내고 뒤집기 사이 / botDecision: 봇 pick·고/스톱·광팔기 선택 / curtainDelay: 다음 사람 가림막 전 잠깐 보기
+export const GOSTOP_PACE = {
+  slow:   { flipPause: 5100, botTurn: 2700, botDecision: 2700, curtainDelay: 1900 },
+  normal: { flipPause: 3400, botTurn: 1800, botDecision: 1900, curtainDelay: 1500 },
+  fast:   { flipPause: 2200, botTurn: 1250, botDecision: 1250, curtainDelay: 1250 },
+};
+function speedOf(s) {
+  const sp = s && s.opts && s.opts.speed;
+  return GOSTOP_PACE[sp] ? sp : 'normal';
+}
+function gostopPace(s) {
+  return GOSTOP_PACE[speedOf(s)] || GOSTOP_PACE.normal;
+}
+function botDelay(s, st) {
+  if (!s || s.gameId !== 'gostop') return 780;
+  const pace = gostopPace(s);
+  const ph = st && st.phase;
+  if (ph === 'pick' || ph === 'goStop' || ph === 'gwangSell') return pace.botDecision;
+  return pace.botTurn;
 }
 
 // 봇 행동 실행 — 실패(거부)하면 안전한 대체 행동을 시도해 절대 멈추지 않게 한다.
@@ -2071,6 +2130,13 @@ function runBotAction(s, game, st, actorId) {
   }
   // 연속 실패 시 대체 행동으로 넘어가기 (무한 반복 방지)
   if (s.botFailKey === key) s.botFails = (s.botFails || 0) + 1; else { s.botFailKey = key; s.botFails = 1; }
+  if (st.phase === 'gwangSell') {
+    // 광팔기 선택 안전망: 봇이 어떤 이유로든 거부되면 무조건 '치기'로 진행 (멈춤 방지)
+    try {
+      const r3 = game.action(st, actorId, { type: 'gwangsel', choice: 'play' });
+      if (r3 && r3.ok !== false && !r3.error) { s.botFailKey = null; s.botFails = 0; return true; }
+    } catch (e) { /* next */ }
+  }
   const fallbacks = [{ type: 'draw' }, { type: 'fold' }, { type: 'check' }, { type: 'call' }, { type: 'pass' }, { type: 'stand' }, { type: 'bank' }, { type: 'declare' }];
   for (const fb of fallbacks) {
     try {
@@ -2095,7 +2161,7 @@ setInterval(() => {
   const members = S.mode === 'local' ? localMembers() : (S.online ? S.online.players : []);
   const m = members.find((x) => x.id === actorId);
   const thinking = S.mode === 'local' ? s.botThinking : s.botPendingActor;
-  if (m && m.isBot && thinking && Date.now() - (s.botScheduledAt || 0) > 2600) {
+  if (m && m.isBot && thinking && Date.now() - (s.botScheduledAt || 0) > botDelay(s, st) + 1400) {
     s.botThinking = S.mode === 'local' ? null : s.botThinking; s.botPendingActor = null;
     runBotAction(s, s.game, st, actorId);
     if (S.mode === 'local') localSync(); else hostSync(s);
@@ -2148,7 +2214,7 @@ function localSync() {
     s.pauseTimer = setTimeout(() => {
       if (S.session !== s || S.screen !== 'game' || S.mode !== 'local') return;
       localSync();
-    }, 2200);
+    }, gostopPace(s).flipPause);
     return;
   }
   // 고스톱: 다음 사람 가림막을 띄우기 전에 방금 판(낸 패 → 뒤집은 패 → 먹은 패)을 1.25초 천천히 보여 준다
@@ -2161,7 +2227,7 @@ function localSync() {
     s.pauseTimer = setTimeout(() => {
       if (S.session !== s || S.screen !== 'game' || S.mode !== 'local') return;
       localSync();
-    }, 1250);
+    }, gostopPace(s).curtainDelay);
     return;
   }
   if (s.unveiledId === actorId) s.curtainDelayDone = false;
@@ -2173,12 +2239,13 @@ function localSync() {
     s.viewerId = null; s.view = game.view(st, null); S.curtain = false;
     s.botThinking = member.name; s.botPendingActor = actorId; s.botScheduledAt = Date.now();
     renderGameScreen();
+    maybeBotTurnChat(s, actorId);
     s.botTimer = setTimeout(() => {
       if (S.session !== s || S.screen !== 'game' || S.mode !== 'local') return;
       s.botThinking = null; s.botPendingActor = null;
       runBotAction(s, game, st, actorId);
       localSync();
-    }, game.id === 'gostop' ? 1250 : 780);
+    }, botDelay(s, st));
     return;
   }
   s.botThinking = null;
@@ -2250,12 +2317,13 @@ function hostSync(s) {
     if (s.botPendingActor === actorId && s.botTimer) return; // 이미 예약됨
     s.botPendingActor = actorId; s.botScheduledAt = Date.now();
     clearTimeout(s.botTimer);
+    maybeBotTurnChat(s, actorId);
     s.botTimer = setTimeout(() => {
       if (S.session !== s || S.screen !== 'game' || S.mode !== 'host') return;
       s.botPendingActor = null;
       runBotAction(s, game, st, actorId);
       hostSync(s);
-    }, game.id === 'gostop' ? 1250 : 780);
+    }, botDelay(s, st));
   }
 }
 
@@ -2332,9 +2400,10 @@ function sendGameAction(action) {
     if (r && r.error) { toast('⚠️ ' + r.error, 'warn'); return; }
     hostSync(s);
   } else if (S.mode === 'guest') {
-    // 원카드! 외치기/잡기는 차례와 상관없이 누구나 누를 수 있다
+    // 원카드! 외치기/잡기 · 고스톱 광팔기 선택은 차례와 상관없이 해당 참가자가 누를 수 있다
     const anyoneCall = s.gameId === 'onecard' && action.type === 'onecard';
-    if ((!s.view || s.view.actorId !== S.online.meId) && !anyoneCall) { toast('지금 차례가 아니에요', 'warn'); return; }
+    const anyoneGwangSell = action && action.type === 'gwangsel';
+    if ((!s.view || s.view.actorId !== S.online.meId) && !anyoneCall && !anyoneGwangSell) { toast('지금 차례가 아니에요', 'warn'); return; }
     S.online.guestApi.send({ t: 'action', action });
   }
 }
@@ -2534,6 +2603,82 @@ function showChat(msg) {
   renderChatTicker();
   // 3) 아주 가벼운 '톡' 소리
   audio.play('chatpop', 0);
+}
+
+// ============================================================
+// 🤖 AI 봇 랜덤 대사 (fcr-v8) — 기존 말풍선/티커(showChat) 재사용
+//  - 게임 로그의 새 줄에서 상황(뻑·쪽/쓸·고/스톱·비상·대통령·광팔기·원카드·공격·큰 족보·승리/무승부)을 감지해
+//    가끔(확률 + 쿨다운) 그 게임에 있는 AI 봇 한 명이 짧은 대사+이모티콘을 던진다.
+//  - 온라인 방에서는 방장만 만들고 WS relay(t:'chat')로 방송 → 전원이 같은 말풍선을 본다.
+// ============================================================
+const BOT_CHAT_MIN_GAP_MS = 6000;
+const BOT_CHAT_LINES = [
+  { re: /뻑|쌌|바닥에 쌓였/, lines: ['으악! 쌌다 😭', '아 내 패... 😱', '헉 뻑이야 💦'] },
+  { re: /쪽!|따닥|쓸!|폭탄|싹쓸이/, lines: ['나이스! 🔥', '오예 싹쓸이 🎉', '아싸! 👏'] },
+  { re: /원고!|투고!|쓰리고!|님 고!|고!/, lines: ['한 번 더 간다! 🔥', '고! 승부다 😎'] },
+  { re: /스톱!|스톱 승리|님 스톱/, lines: ['안전하게 스톱~ 👏', '여기까지! 😊'] },
+  { re: /비상/, lines: ['어라 비상?! 😱', '조심하세요~ 👀'] },
+  { re: /대통령/, lines: ['대통령이다!! 🎉'] },
+  { re: /광팔기/, lines: ['이번 판은 구경할게요 👀', '난 다음 판에 낄게요 😆'] },
+  { re: /원카드!|원카드 잡았어요/, lines: ['원카드! 🎉', '한 장 남았어요! 😱'] },
+  { re: /공격!|받아쳤어요|공격을 받아/, lines: ['받아라! 🔥', '으악 너무해 😭'] },
+  { re: /광땡|장땡|땡!|로열|스트레이트 플래시|포카드|풀하우스|블랙잭|21점|5목|올인/, lines: ['가자!! 🔥', '대박! 👏'] },
+  { re: /승리|먼저 카드를 다 냈어요|다 나갔|이겼|우승/, lines: ['이겼다! 🎉', '운이 좋았네요 😆'] },
+  { re: /나가리|무승부/, lines: ['아깝다 😭', '다음 판엔 이긴다!'] },
+];
+const BOT_CHAT_IDLE = ['음... 🤔', '갑니다!', '기다려봐요~'];
+
+function botMembersOf() {
+  const members = S.mode === 'local' ? localMembers() : (S.online ? S.online.players : []);
+  return members.filter((m) => m.isBot);
+}
+function botChatSay(bot, text) {
+  if (!bot || !text) return;
+  const now = Date.now();
+  chatState.seq += 1;
+  const msg = { t: 'chat', id: `bot-${now.toString(36)}-${chatState.seq}`, from: bot.id, name: bot.name, emoji: bot.emoji, kind: 'text', text, ts: now };
+  showChat(msg);
+  if (S.mode === 'host' && S.online && S.online.hostApi) {
+    try { S.online.hostApi.broadcast({ ...msg }); } catch (e) { /* ignore */ }
+  }
+}
+function botChatCanSpeak(s) {
+  if (!s || S.mode === 'guest') return false;
+  return Date.now() >= (s.botChatQuietAt || 0);
+}
+function maybeBotChat(s, view) {
+  if (!botChatCanSpeak(s) || !view) return;
+  const log = view.log || [];
+  if (!log.length) return;
+  const lastT = log[log.length - 1].t;
+  if (lastT === s.botChatLastT) return;
+  const prevT = s.botChatLastT;
+  s.botChatLastT = lastT;
+  if (!prevT) return;   // 첫 렌더는 기준만 잡는다
+  const texts = log.map((l) => l.t);
+  let idx = -1;
+  for (let i = texts.length - 1; i >= 0; i--) if (texts[i] === prevT) { idx = i; break; }
+  const fresh = texts.slice(idx + 1);
+  if (!fresh.length) return;
+  const joined = fresh.join(' | ');
+  const pool = [];
+  for (const g of BOT_CHAT_LINES) if (g.re.test(joined)) pool.push(...g.lines);
+  if (!pool.length) return;
+  if (Math.random() > 0.5) return;   // 상황이 와도 절반쯤만 말한다 (너무 시끄럽지 않게)
+  const bots = botMembersOf();
+  if (!bots.length) return;
+  const bot = bots[Math.floor(Math.random() * bots.length)];
+  s.botChatQuietAt = Date.now() + BOT_CHAT_MIN_GAP_MS;
+  botChatSay(bot, pool[Math.floor(Math.random() * pool.length)]);
+}
+function maybeBotTurnChat(s, actorId) {
+  if (!botChatCanSpeak(s)) return;
+  const members = S.mode === 'local' ? localMembers() : (S.online ? S.online.players : []);
+  const m = members.find((x) => x.id === actorId);
+  if (!m || !m.isBot) return;
+  if (Math.random() > 0.14) return;
+  s.botChatQuietAt = Date.now() + BOT_CHAT_MIN_GAP_MS;
+  botChatSay(m, BOT_CHAT_IDLE[Math.floor(Math.random() * BOT_CHAT_IDLE.length)]);
 }
 
 // ============================================================
@@ -2816,6 +2961,7 @@ function renderGameScreen() {
       <div class="game-topbar">
         <button class="btn btn-ghost sm" data-g="back">← 방</button>
         <div class="game-heading"><span class="gh-emoji">${s.game.emoji}</span><span class="gh-name">${esc(s.game.name)}</span>${sum ? `<span class="gh-opts">${esc(sum)}</span>` : ''}</div>
+        ${s.gameId === 'gostop' ? `<button class="btn btn-ghost sm" data-g="gset" aria-label="⚙️ 진행 속도·광팔기 설정" title="진행 속도·광팔기 설정">⚙️</button>` : ''}
         <button class="btn btn-ghost sm" data-g="rules">📖 규칙</button>
       </div>
       <div id="game-root"></div>
@@ -2880,15 +3026,55 @@ function renderGameScreen() {
     const g = t.dataset.g;
     if (g === 'back') confirmBackToLobby();
     else if (g === 'rules') modalRules(s.game);
+    else if (g === 'gset') openGostopQuickSettings(s);
     else if (g === 'curtain') { S.curtain = false; renderGameScreen(); }
     else if (g === 'rematch') rematch();
     else if (g === 'result') { s.resultModalShown = false; showResultModal(s); }
   };
   restoreChatBar(chatFocus);
+  maybeBotChat(s, view);
 }
 
 function modalRules(game) {
   showModal({ title: `${game.emoji} ${game.name} 규칙`, body: `<ul class="rules-list">${game.rules.map((r) => `<li>${esc(r)}</li>`).join('')}</ul><div class="modal-note">${esc(game.desc)}</div>` });
+}
+
+// ⚙️ 고스톱 빠른 설정 (게임 중 상단바) — 진행 속도(즉시 적용) · 광팔기 방식(다음 판부터)
+function openGostopQuickSettings(s) {
+  const game = GAME_BY_ID.gostop;
+  const speedOpt = game.options.find((o) => o.key === 'speed');
+  const gsOpt = game.options.find((o) => o.key === 'gwangSellMode');
+  const m = showModal({ title: '⚙️ 고스톱 설정', body: '<div id="qs-body"></div>', className: 'form-modal' });
+  const wrap = m.body.querySelector('#qs-body');
+  const apply = (key, v) => {
+    const saved = loadSavedOpts(game);
+    saved[key] = v; saveOpts(game, saved);
+    s.opts[key] = v;
+    if (s.state && s.state.opts) s.state.opts[key] = v;
+    if (S.mode === 'host') { broadcastRoom(); if (S.session === s) broadcastViews(s); }
+  };
+  const render = () => {
+    const cur = s.opts || {};
+    wrap.innerHTML = `
+      <div class="qset-row">
+        <h4>${esc(speedOpt.label)} <small style="font-weight:700;color:#9a7a5a">— 지금 바로 적용</small></h4>
+        <div class="opt-choices">${speedOpt.choices.map((c) => `<button type="button" class="chip-btn ${(cur.speed || 'normal') === c.v ? 'sel' : ''}" data-qset="speed" data-val="${c.v}">${esc(c.label)}</button>`).join('')}</div>
+        <div class="qset-note">🌸 여유 있게(기본): 뒤집은 패 확인 3.4초 · 봇 차례 1.8초 · 봇 선택 1.9초<br>🐢 아주 느리게: 그보다 1.5배 더 천천히 (부모님 모드)<br>⚡ 빠르게: 예전(fcr-v7) 속도</div>
+      </div>
+      <div class="qset-row">
+        <h4>${esc(gsOpt.label)}</h4>
+        <div class="opt-choices">${gsOpt.choices.map((c) => `<button type="button" class="chip-btn ${(cur.gwangSellMode || 'select') === c.v ? 'sel' : ''}" data-qset="gwangSellMode" data-val="${c.v}">${esc(c.label)}</button>`).join('')}</div>
+        <div class="qset-note">4인 이상일 때 적용돼요. 바꾼 방식은 <b>다음 판(한 판 더 / 새 게임)부터</b> 적용돼요.${S.mode === 'host' ? ' · 온라인 방은 방장 설정을 모두가 따라요' : ''}</div>
+      </div>`;
+  };
+  render();
+  wrap.onclick = (e) => {
+    const t = e.target.closest('[data-qset]'); if (!t) return;
+    apply(t.dataset.qset, t.dataset.val);
+    render();
+    toast(t.dataset.qset === 'speed' ? '⚙️ 진행 속도를 바꿨어요' : '⚙️ 광팔기 방식을 바꿨어요 (다음 판부터)', 'good', 2000);
+    if (S.session === s) renderGameScreen();
+  };
 }
 
 function rematch() {
@@ -3253,10 +3439,11 @@ window.__fcr = {
   S, wallet, GAME_BY_ID, GAMES, audio, srv, api,
   startGame, backToLobby, openGameStartModal, openWalletModal, openTransferModal, openBonusModal,
   hostBankOpApply, setBankerOnline, onGuestBankApply, onGuestGame, loadSavedOpts, saveOpts,
-  localSync, hostSync, renderGameScreen,
+  localSync, hostSync, renderGameScreen, GOSTOP_PACE,
   createOnlineRoom, joinOnlineRoom, leaveOnlineRoom, restoreSavedRoom, saveHostRoomSnap,
   openServerModal, openMigrateModal, openAccountForm, syncOnlinePlayerCoins, playerAccountId,
   sendChat, receiveChat, showChat, chatBarHtml, restoreChatBar, CHAT_EMOJIS, CHAT_MAX_LEN,
+  maybeBotChat, botChatSay, botChatCanSpeak,
 };
 
 // UI 토스트가 HTML을 해석하지 않도록 안전 처리

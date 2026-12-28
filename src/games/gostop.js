@@ -13,7 +13,12 @@ export const GOSTOP_DEFAULTS = {
   ppeok3: 3000,       // 3뻑: 상대 1인당 (게임 끝)
   president: 10000,   // 대통령(4장): 상대 1인당 (게임 끝)
   spectatorFee: 1000, // 광팔기(4인 이상 관전자) 구경료: 관전자 → 승자
+  gwangSellMode: 'select', // 4인 이상 광팔기: 'select' 직접 선택(기본) / 'auto' 자동 지정
+  speed: 'normal',    // 진행 속도: 'slow' 아주 느리게(부모님 모드) / 'normal' 여유 있게(기본) / 'fast' 빠르게
 };
+export const GWANGSELL_MODES = ['select', 'auto'];
+export const GOSTOP_SPEEDS = ['slow', 'normal', 'fast'];
+const GWANGSELL_PREVIEW = 3;   // 광팔기 선택 전 각자 미리 받아 보는 3장 (본인만)
 
 function intOpt(v, def, min = 0, max = 100000000) {
   if (v === undefined || v === null || v === '') return def;
@@ -617,6 +622,217 @@ function takenPileHtml(ids, piVal, compact = false, opts = {}) {
   </div>`;
 }
 
+// ---------- 딜 · 라운드 시작 (2·3인 / 자동 광팔기 / 광팔기 선택 완료 후 공용) ----------
+// pre = { hands: {pid: [미리보기 3장]}, pool: [관전자 미리보기가 돌아온 나머지 덱] } — 광팔기 선택 뒤 51장 채우기
+function dealRound(st, ids, spectatorIds, starterFromWinner, pre = null) {
+  const n = ids.length;
+  st.ids = ids; st.spectatorIds = spectatorIds;
+  st.threshold = n === 2 ? 7 : 3;
+  st.starterId = ids[0]; st.starterFromWinner = !!starterFromWinner;
+  const dealN = n === 2 ? 10 : 7;
+  const floorN = n === 2 ? 8 : 6;
+  const deckIds = goStopDeck(st.opts.bonusCount);
+
+  // 딜: 바닥에 보너스 패가 깔리면 선(ids[0])이 가져가고 덱에서 보충한다.
+  // (희귀하게) 바닥에 같은 월 4장이 깔리면 다시 딜한다.
+  let deck, hands, floor, starterBonus;
+  for (let attempt = 0; attempt < 80; attempt++) {
+    if (pre) {
+      const rest = shuffle(pre.pool);
+      hands = {}; for (const id of ids) hands[id] = pre.hands[id].slice();
+      for (const id of ids) for (let k = hands[id].length; k < dealN; k++) hands[id].push(rest.pop());
+      floor = []; for (let k = 0; k < floorN; k++) floor.push(rest.pop());
+      starterBonus = [];
+      while (true) {
+        const bi = floor.findIndex((c) => isBonusCard(c));
+        if (bi < 0) break;
+        starterBonus.push(floor.splice(bi, 1)[0]);
+        let filled = false;
+        while (rest.length) {
+          const d = rest.pop();
+          if (isBonusCard(d)) { starterBonus.push(d); continue; }
+          floor.push(d); filled = true; break;
+        }
+        if (!filled) break;
+      }
+      const fc = {};
+      for (const c of floor) { const m = getHwatu(c).m; fc[m] = (fc[m] || 0) + 1; }
+      if (Object.values(fc).some((v) => v >= 4)) continue; // 바닥 4장 같은 월 → 다시 딜
+      deck = rest;
+      break;
+    }
+    deck = shuffle(deckIds);
+    hands = {}; ids.forEach((id) => { hands[id] = []; });
+    for (let k = 0; k < dealN; k++) for (const id of ids) hands[id].push(deck.pop());
+    floor = [];
+    for (let k = 0; k < floorN; k++) floor.push(deck.pop());
+    starterBonus = [];
+    while (true) {
+      const bi = floor.findIndex((c) => isBonusCard(c));
+      if (bi < 0) break;
+      starterBonus.push(floor.splice(bi, 1)[0]);
+      let filled = false;
+      while (deck.length) {
+        const d = deck.pop();
+        if (isBonusCard(d)) { starterBonus.push(d); continue; }
+        floor.push(d); filled = true; break;
+      }
+      if (!filled) break;
+    }
+    const fc = {};
+    for (const c of floor) { const m = getHwatu(c).m; fc[m] = (fc[m] || 0) + 1; }
+    if (Object.values(fc).some((v) => v >= 4)) continue; // 바닥 4장 같은 월 → 다시 딜
+    break;
+  }
+
+  st.phase = 'play';
+  st.hands = hands; st.floor = floor; st.deck = deck;
+  st.taken = Object.fromEntries(ids.map((id) => [id, []]));
+  st.gos = Object.fromEntries(ids.map((id) => [id, 0]));
+  st.lastOffer = Object.fromEntries(ids.map((id) => [id, 0]));
+  st.turnIdx = 0; st.goStop = null; st.pick = null; st.lastAction = null;
+  st.ppeokCount = Object.fromEntries(ids.map((id) => [id, 0]));
+  st.turnsPlayed = Object.fromEntries(ids.map((id) => [id, 0]));
+  st.gukjinMode = Object.fromEntries(ids.map((id) => [id, 'yeol']));
+  st.gukjinSwitched = Object.fromEntries(ids.map((id) => [id, false]));
+  addTaken(st, ids[0], starterBonus);
+  const specTxt = spectatorIds.length ? ` · 👀 광팔기 관전: ${spectatorIds.map((id) => st.names[id]).join(', ')} (구경료 ${fmt(st.opts.spectatorFee)}코인 → 승자)` : '';
+  st.log.push({ t: `🌸 ${n === 2 ? '맞고' : '3인 고스톱'} 시작! 화투 ${deckIds.length}장(보너스 ${st.opts.bonusCount}장) · ${n === 2 ? '7점' : '3점'} 이상이면 고/스톱 · 점당 ${fmt(st.unit)}코인${specTxt}`, k: 'info' });
+  if (starterBonus.length) {
+    const stEvents = [];
+    const stolen = stealPiFromAll(st, ids[0], stEvents, '🎁 바닥 보너스 효과', true);
+    st.log.push({ t: `🃏 바닥 보너스 ${starterBonus.length}장 → ${st.names[ids[0]]}님이 가져갔어요 (+${starterBonus.length * 2}피)${stolen.length ? ' · ' + stEvents[0] : ''}`, k: 'good' });
+  }
+  st.bisang = computeBisang(st);
+  for (const id of st.ids) st.bisangSeen[id] = {};
+  st.bisangFlash = [];
+
+  // 대통령(총통): 시작 손패에 같은 월 4장 → 즉시 승리 (상대 1인당 대통령 금액, 기본 10,000코인)
+  for (const id of ids) {
+    const cnt = {};
+    for (const c of st.hands[id]) { const m = getHwatu(c).m; cnt[m] = (cnt[m] || 0) + 1; }
+    const hit = Object.keys(cnt).find((m) => Number(m) >= 1 && Number(m) <= 12 && cnt[m] >= 4);
+    if (hit) { settlePresident(st, id, Number(hit)); return; }
+  }
+  st.log.push({ t: `🎯 선: ${st.names[ids[0]]}${starterFromWinner ? ' (전 판 승자)' : ''} 님이 먼저 시작!`, k: 'info' });
+}
+
+// ---------- 광팔기 선택 (4인 이상 · gwangSellMode 'select') ----------
+function gsPlayCount(gs) { let c = 0; for (const id in gs.decided) if (gs.decided[id] === 'play') c++; return c; }
+function gsSellCount(gs) { let c = 0; for (const id in gs.decided) if (gs.decided[id] === 'sell') c++; return c; }
+const GS_VALUE = (cid) => {
+  const h = getHwatu(cid);
+  if (!h) return 0;
+  if (h.kind === 'gwang') return 20;
+  if (h.kind === 'yeol') return [2, 4, 8].includes(h.m) ? 12 : 8;
+  if (h.kind === 'tti') return h.sub === 'bi' ? 3 : 6;
+  if (h.kind === 'ssangpi') return 7;
+  if (h.kind === 'bonus') return 8;
+  return 1;
+};
+
+// 봇의 광팔기 선택: 광이 있거나 손패가 좋으면 '치기', 아니면 일정 확률로 '광팔기'
+function botGwangSellChoice(st, pid) {
+  const gs = st.gwangSell;
+  const N = st.allIds.length;
+  const p = gsPlayCount(gs), s = gsSellCount(gs), u = gs.pending.length;
+  if (p >= 3 || u === 3 - p || (N - 3) - s <= 0) return 'play';   // 남은 자리가 모두 치기여야 할 때
+  let score = 0, gwangN = 0;
+  for (const c of (gs.preview[pid] || [])) {
+    const h = getHwatu(c);
+    if (h && h.kind === 'gwang') gwangN++;
+    score += GS_VALUE(c);
+  }
+  const strong = (gwangN >= 1 && score >= 30) || score >= 34;
+  if (strong) return 'play';
+  return Math.random() < 0.5 ? 'sell' : 'play';
+}
+
+// 광팔기 선택 완료 → 3명 확정 · 51장 딜 · 본 게임 시작 (미리보기 3장은 그대로 손패로 이어 받는다)
+function finalizeGwangSell(st) {
+  const gs = st.gwangSell;
+  if (!gs) return;
+  const ids = gs.order.filter((id) => gs.decided[id] === 'play');
+  const spectatorIds = gs.order.filter((id) => gs.decided[id] === 'sell');
+  const preHands = {};
+  for (const id of ids) preHands[id] = gs.preview[id].slice();
+  // 관전자 미리보기 3장은 덱으로 돌려보내 51장을 그대로 채운다 (관전자는 안 쓰니 정보 손실 없음)
+  const pool = [...gs.deck, ...spectatorIds.flatMap((id) => gs.preview[id])];
+  st.gwangSell = null;
+  sfxReset(st); sfxPush(st, 'shuffle', 0);
+  st.log.push({ t: `🃏 이번 판 진행: ${ids.map((id) => st.names[id]).join(' · ')} / 👀 광팔기: ${spectatorIds.length ? spectatorIds.map((id) => st.names[id]).join(' · ') : '없음'}`, k: 'good' });
+  dealRound(st, ids, spectatorIds, st.starterFromWinner, { hands: preHands, pool });
+}
+
+function renderGwangSell(view, ctx) {
+  const { root } = ctx;
+  const me = view.me;
+  const gs = view.gwangSell;
+  const nameOf = (id) => view.players.find((p) => p.id === id)?.name || '';
+  const pOf = (id) => view.players.find((p) => p.id === id) || null;
+  const rows = gs.order.map((id) => {
+    const p = pOf(id);
+    const ch = gs.decided[id];
+    const status = ch === 'play' ? `<span class="gs-gs-chip play">✋ 치기${gs.auto[id] ? ' (자동)' : ''}</span>`
+      : ch === 'sell' ? `<span class="gs-gs-chip sell">🃏 광팔기${gs.auto[id] ? ' (자동)' : ''}</span>`
+      : `<span class="gs-gs-chip wait">⏳ 고르는 중</span>`;
+    const isMe = id === me;
+    const cards = isMe && gs.myPreview && gs.myPreview.length
+      ? gs.myPreview.map((c) => `<span class="hcard gs-gs-card">${hwatuSVG(getHwatu(c))}</span>`).join('')
+      : [0, 1, 2].map(() => `<span class="hcard gs-gs-card gs-gs-back">${hwatuBackSVG()}</span>`).join('');
+    return `<div class="gs-gs-row ${isMe ? 'me' : ''} ${ch ? 'done' : ''} ${id === view.actorId ? 'on' : ''}">
+      <div class="gs-gs-who"><span class="pav">${esc(p ? p.emoji : '🙂')}</span><b>${esc(nameOf(id))}</b>${isMe ? '<span class="mini-tag me">나</span>' : ''}${status}</div>
+      <div class="gs-gs-prev ${isMe ? 'mine' : 'backs'}">${cards}</div>
+    </div>`;
+  }).join('');
+
+  const myPreviewBig = me && gs.myPreview && gs.myPreview.length
+    ? `<div class="gs-gs-mine">
+        <div class="gs-gs-mine-title">🖐 ${esc(nameOf(me))}님 미리보기 3장 <small>나만 볼 수 있어요 🙈</small></div>
+        <div class="gs-gs-mine-cards">${gs.myPreview.map((c) => {
+          const h = getHwatu(c);
+          return `<span class="gs-gs-bigcard"><span class="hcard">${hwatuSVG(h)}</span><small>${h.m}월 ${esc(h.label || h.name || '')}</small></span>`;
+        }).join('')}</div>
+      </div>` : '';
+
+  let bar = '';
+  if (gs.canChoose) {
+    const sellDis = gs.sellLeft <= 0 ? 'disabled' : '';
+    bar = `<div class="gs-gs-choose" role="status">
+      <div class="gs-gs-ask">👉 ${esc(nameOf(me))}님, 이번 판 어떻게 할까요?</div>
+      <div class="btn-row gs-gs-btns">
+        <button type="button" class="btn btn-peach big gs-gs-play" data-act='${esc(JSON.stringify({ type: 'gwangsel', choice: 'play' }))}'>✋ 치기 (이번 판 참여)</button>
+        <button type="button" class="btn btn-primary big gs-gs-sell" ${sellDis} data-act='${esc(JSON.stringify({ type: 'gwangsel', choice: 'sell' }))}'>🃏 광팔기 (이번 판 관전)</button>
+      </div>
+      <div class="gs-gs-note">${gs.sellLeft <= 0 ? '관전 자리가 다 찼어요 — 이번 판은 ✋ 치기로 참여해요!' : `치기 3명이 정해지면 바로 시작! · 남은 관전 자리 ${gs.sellLeft}개`}</div>
+    </div>`;
+  } else if (me && gs.myChoice === 'play') {
+    bar = `<div class="turn-line">✋ 내 선택: <b>치기</b> — 남은 사람을 기다리는 중…</div>`;
+  } else if (me && gs.myChoice === 'sell') {
+    bar = `<div class="turn-line">🃏 내 선택: <b>광팔기(관전)</b> — 남은 사람을 기다리는 중…</div>`;
+  } else {
+    bar = `<div class="turn-line">⏳ ${esc(nameOf(view.actorId))} 님이 고르는 중…</div>`;
+  }
+
+  const banner = view.banner
+    ? `<div class="gs-banner gs-banner-${esc(view.banner.kind || 'info')}" role="status" aria-live="assertive"><span>${esc(view.banner.text || '')}</span></div>` : '';
+
+  root.innerHTML = `
+    <div class="game-board gs-board felt gs-gs-board">
+      <div class="gs-gs-head">
+        <div class="gs-gs-title">🃏 광팔기 선택</div>
+        <div class="gs-gs-sub">${gs.total}명 중 <b>3명</b>이 이번 판을 하고 나머지는 👀 광팔기(관전)!<br>내 3장 미리보기를 보고 직접 골라요.</div>
+        <div class="gs-gs-count">✋ 치기 <b>${gs.playCount}/3</b> · 🃏 광팔기 <b>${gs.sellCount}/${gs.sellMax}</b></div>
+      </div>
+      <div class="gs-gs-list">${rows}</div>
+      ${myPreviewBig}
+      ${bar}
+      <div class="gamelog">${logHtml(view.log)}</div>
+    </div>
+    ${banner}`;
+  bindActs(root, (a) => ctx.send(a));
+}
+
 export default {
   id: 'gostop',
   name: '고스톱',
@@ -638,6 +854,14 @@ export default {
     { key: 'ppeok3', label: '3뻑 (상대 1인당 · 게임 끝)', def: GOSTOP_DEFAULTS.ppeok3, house: true, min: 0, max: 1000000, step: 100, unit: '코인' },
     { key: 'president', label: '대통령 4장 (상대 1인당 · 게임 끝)', def: GOSTOP_DEFAULTS.president, house: true, min: 0, max: 10000000, step: 1000, unit: '코인' },
     { key: 'spectatorFee', label: '광팔기 구경료 (4인 이상 관전자 → 승자)', def: GOSTOP_DEFAULTS.spectatorFee, house: true, min: 0, max: 100000, step: 100, unit: '코인' },
+    {
+      key: 'gwangSellMode', label: '광팔기 방식 (4인 이상)', def: GOSTOP_DEFAULTS.gwangSellMode, hideSummary: true,
+      choices: [{ v: 'select', label: '🙋 직접 선택' }, { v: 'auto', label: '🔁 자동 지정' }],
+    },
+    {
+      key: 'speed', label: '진행 속도', def: GOSTOP_DEFAULTS.speed, hideSummary: true,
+      choices: [{ v: 'slow', label: '🐢 아주 느리게 (부모님 모드)' }, { v: 'normal', label: '🌸 여유 있게 (기본)' }, { v: 'fast', label: '⚡ 빠르게' }],
+    },
   ],
   rules: [
     '2명이면 맞고(손패 10장, 바닥 8장, 7점 나기), 3명이면 고스톱(손패 7장, 바닥 6장, 3점 나기)!',
@@ -647,7 +871,8 @@ export default {
     '보너스 패를 얻으면(바닥·손패·뒤집기 모두) 다른 모든 참가자에게서 피 1장씩 뺏어와요 (일반 피 우선, 없으면 쌍피 1장, 없으면 건너뜀).',
     '비상 알림: 청단·홍단·초단·고도리 2장을 먹었는데 3번째가 아직 상대에게 안 죽었거나, 광을 2장 이상 먹고 남은 광이 살아 있다면 🚨비상 배지 + 사이렌!',
     '9월 국진(9-0): 먹으면 자기 차례에 한 번 열끗 ⇄ 쌍피(2피)로 변경할 수 있어요. 바꾸면 점수·열끗/멍따 계산이 바로 반영되고 그 판에선 고정!',
-    '4인 이상이면 이번 판 진행자 3명(51장)만 플레이하고 나머지는 👀 광팔기·관전! 관전자는 라운드가 승자로 끝나면 구경료를 승자에게 내고, 진행자는 판마다 돌아가요.',
+    '4인 이상이면 이번 판 진행자 3명(51장)만 플레이하고 나머지는 👀 광팔기·관전! (기본) 직접 선택이면 각자 3장 미리보기를 보고 ✋ 치기 / 🃏 광팔기를 고르고, 3명이 정해지면 바로 시작! (⚙️ 설정에서 자동 지정으로 바꿀 수 있어요) 관전자는 라운드가 승자로 끝나면 구경료를 승자에게 내요.',
+    '진행 속도는 ⚙️ 설정에서 🐢 아주 느리게(부모님 모드) / 🌸 여유 있게(기본 — 뒤집은 패 확인 3.4초) / ⚡ 빠르게 중에 고를 수 있어요.',
     '연속으로 한 판 더 하면 전 판 승자가 선(먼저 시작)으로 시작해요! (나가리면 기존 순서 유지/순환)',
     '족보: 광(삼광 3·비삼광 2·사광 4·오광 15), 열끗 5장부터·고도리 5점, 띠 5장부터·홍단/청단/초단 3점, 피 10장부터(쌍피·보너스=2피)',
     '뻑 보너스: 첫뻑은 각자 자기 첫 번째 턴에 낸 뻑만! (도중 뻑은 보너스 없음) · 2뻑 2,000 · 3뻑 3,000 + 게임 끝 (기본값 · 설정에서 변경)',
@@ -661,14 +886,6 @@ export default {
     const totalN = allIds.length;
     const round = opts.round || 0;
     const hasStartSeat = Number.isInteger(opts.startSeat) && opts.startSeat >= 0 && opts.startSeat < totalN;
-    // 4인 이상: 이번 판 진행자 3명만 실제 고스톱(51장)을 하고, 나머지는 광팔기(관전)
-    // 연속 게임: 전 판 승자(선)가 먼저 시작 (나가리·무승부면 그대로/순환)
-    const shift = hasStartSeat ? opts.startSeat : (totalN <= 3 ? 0 : round % totalN);
-    const ids = totalN <= 3
-      ? allIds.map((_, k) => allIds[(shift + k) % totalN])
-      : [0, 1, 2].map((k) => allIds[(shift + k) % totalN]);
-    const spectatorIds = allIds.filter((id) => !ids.includes(id));
-    const n = ids.length;
     const balances = opts.balances || {};
     const cfg = {
       unit: intOpt(opts.unit, GOSTOP_DEFAULTS.unit, 1, 1000000),
@@ -678,81 +895,54 @@ export default {
       ppeok3: intOpt(opts.ppeok3, GOSTOP_DEFAULTS.ppeok3, 0, 10000000),
       president: intOpt(opts.president, GOSTOP_DEFAULTS.president, 0, 100000000),
       spectatorFee: intOpt(opts.spectatorFee, GOSTOP_DEFAULTS.spectatorFee, 0, 10000000),
+      gwangSellMode: GWANGSELL_MODES.includes(opts.gwangSellMode) ? opts.gwangSellMode : GOSTOP_DEFAULTS.gwangSellMode,
+      speed: GOSTOP_SPEEDS.includes(opts.speed) ? opts.speed : GOSTOP_DEFAULTS.speed,
     };
-    const dealN = n === 2 ? 10 : 7;
-    const floorN = n === 2 ? 8 : 6;
-    const deckIds = goStopDeck(cfg.bonusCount);
-
-    // 딜: 바닥에 보너스 패가 깔리면 선(ids[0])이 가져가고 덱에서 보충한다.
-    // (희귀하게) 바닥에 같은 월 4장이 깔리면 다시 딜한다.
-    let deck, hands, floor, starterBonus;
-    for (let attempt = 0; attempt < 80; attempt++) {
-      deck = shuffle(deckIds);
-      hands = {}; ids.forEach((id) => { hands[id] = []; });
-      for (let k = 0; k < dealN; k++) for (const id of ids) hands[id].push(deck.pop());
-      floor = [];
-      for (let k = 0; k < floorN; k++) floor.push(deck.pop());
-      starterBonus = [];
-      while (true) {
-        const bi = floor.findIndex((c) => isBonusCard(c));
-        if (bi < 0) break;
-        starterBonus.push(floor.splice(bi, 1)[0]);
-        let filled = false;
-        while (deck.length) {
-          const d = deck.pop();
-          if (isBonusCard(d)) { starterBonus.push(d); continue; }
-          floor.push(d); filled = true; break;
-        }
-        if (!filled) break;
-      }
-      const fc = {};
-      for (const c of floor) { const m = getHwatu(c).m; fc[m] = (fc[m] || 0) + 1; }
-      if (Object.values(fc).some((v) => v >= 4)) continue; // 바닥 4장 같은 월 → 다시 딜
-      break;
-    }
-
     const st = {
-      phase: 'play', players, allIds, ids, spectatorIds, names: Object.fromEntries(players.map((p) => [p.id, p.name])),
-      unit: cfg.unit, threshold: n === 2 ? 7 : 3, opts: cfg,
-      starterId: ids[0], starterFromWinner: hasStartSeat,
+      phase: 'play', players, allIds, ids: [], spectatorIds: [], names: Object.fromEntries(players.map((p) => [p.id, p.name])),
+      unit: cfg.unit, threshold: totalN === 2 ? 7 : 3, opts: cfg,
+      starterId: allIds[0], starterFromWinner: hasStartSeat,
       startBalances: Object.fromEntries(allIds.map((id) => [id, balances[id] ?? 0])),
-      hands, floor, deck, taken: Object.fromEntries(ids.map((id) => [id, []])),
-      gos: Object.fromEntries(ids.map((id) => [id, 0])), lastOffer: Object.fromEntries(ids.map((id) => [id, 0])),
+      hands: {}, floor: [], deck: {}, taken: {},
+      gos: {}, lastOffer: {},
       turnIdx: 0, goStop: null, pick: null, lastAction: null, log: [], result: null, round,
-      ppeokCount: Object.fromEntries(ids.map((id) => [id, 0])),
-      turnsPlayed: Object.fromEntries(ids.map((id) => [id, 0])),
+      ppeokCount: {}, turnsPlayed: {},
       instantDeltas: Object.fromEntries(allIds.map((id) => [id, 0])),
       instantEvents: [],
-      gukjinMode: Object.fromEntries(ids.map((id) => [id, 'yeol'])),
-      gukjinSwitched: Object.fromEntries(ids.map((id) => [id, false])),
+      gukjinMode: {}, gukjinSwitched: {},
       bisang: {}, bisangSeen: {}, bisangFlash: [], banner: null,
-      sfx: { seq: 0, ev: [] },
+      sfx: { seq: 0, ev: [] }, gwangSell: null,
     };
-    addTaken(st, ids[0], starterBonus);
-    const specTxt = spectatorIds.length ? ` · 👀 광팔기 관전: ${spectatorIds.map((id) => st.names[id]).join(', ')} (구경료 ${fmt(cfg.spectatorFee)}코인 → 승자)` : '';
-    st.log.push({ t: `🌸 ${n === 2 ? '맞고' : '3인 고스톱'} 시작! 화투 ${deckIds.length}장(보너스 ${cfg.bonusCount}장) · ${n === 2 ? '7점' : '3점'} 이상이면 고/스톱 · 점당 ${fmt(st.unit)}코인${specTxt}`, k: 'info' });
-    if (starterBonus.length) {
-      const stEvents = [];
-      const stolen = stealPiFromAll(st, ids[0], stEvents, '🎁 바닥 보너스 효과', true);
-      st.log.push({ t: `🃏 바닥 보너스 ${starterBonus.length}장 → ${st.names[ids[0]]}님이 가져갔어요 (+${starterBonus.length * 2}피)${stolen.length ? ' · ' + stEvents[0] : ''}`, k: 'good' });
+    // 4인 이상 + 직접 선택(기본): 바로 3명을 정하지 않고 '광팔기 선택' 단계부터!
+    // 각자 3장 미리보기를 받아 본인 화면에서만 보고 ✋ 치기 / 🃏 광팔기를 고른다.
+    if (totalN >= 4 && cfg.gwangSellMode === 'select') {
+      const shift = hasStartSeat ? opts.startSeat : 0;
+      const order = allIds.map((_, k) => allIds[(shift + k) % totalN]);
+      let deck = shuffle(goStopDeck(cfg.bonusCount));
+      const preview = {};
+      for (const id of order) preview[id] = [deck.pop(), deck.pop(), deck.pop()];
+      st.phase = 'gwangSell';
+      st.ids = order.slice();
+      st.starterId = order[0];
+      st.threshold = 3;
+      st.gwangSell = { order, pending: order.slice(), decided: {}, auto: {}, preview, deck };
+      st.log.push({ t: `🃏 광팔기 선택! ${totalN}명 중 이번 판에 3명이 고스톱을 해요. 내 3장 미리보기를 보고 ✋ 치기 / 🃏 광팔기를 골라 주세요!`, k: 'info' });
+      return st;
     }
-    st.bisang = computeBisang(st);
-    for (const id of st.ids) st.bisangSeen[id] = {};
-    st.bisangFlash = [];
-
-    // 대통령(총통): 시작 손패에 같은 월 4장 → 즉시 승리 (상대 1인당 대통령 금액, 기본 10,000코인)
-    for (const id of ids) {
-      const cnt = {};
-      for (const c of st.hands[id]) { const m = getHwatu(c).m; cnt[m] = (cnt[m] || 0) + 1; }
-      const hit = Object.keys(cnt).find((m) => Number(m) >= 1 && Number(m) <= 12 && cnt[m] >= 4);
-      if (hit) { settlePresident(st, id, Number(hit)); return st; }
-    }
-    st.log.push({ t: `🎯 선: ${st.names[ids[0]]}${hasStartSeat ? ' (전 판 승자)' : ''} 님이 먼저 시작!`, k: 'info' });
+    // 2·3인 또는 자동 지정(4인 이상): 이번 판 진행자 3명만 실제 고스톱(51장)을 하고 나머지는 광팔기(관전)
+    // 연속 게임: 전 판 승자(선)가 먼저 시작 (나가리·무승부면 그대로/순환)
+    const shift = hasStartSeat ? opts.startSeat : (totalN <= 3 ? 0 : round % totalN);
+    const ids = totalN <= 3
+      ? allIds.map((_, k) => allIds[(shift + k) % totalN])
+      : [0, 1, 2].map((k) => allIds[(shift + k) % totalN]);
+    const spectatorIds = allIds.filter((id) => !ids.includes(id));
+    dealRound(st, ids, spectatorIds, hasStartSeat);
     return st;
   },
 
   actorId(st) {
     if (st.phase === 'done') return null;
+    if (st.phase === 'gwangSell') return (st.gwangSell && st.gwangSell.pending && st.gwangSell.pending[0]) || null;
     if (st.phase === 'goStop') return st.goStop.pid;
     if (st.phase === 'pick') return st.pick.pid;
     return st.ids[st.turnIdx];
@@ -776,6 +966,49 @@ export default {
       st.log.push({ t: `🃏 ${st.names[pid]} 님 9월 국진을 ${next === 'ssangpi' ? '쌍피(2피)' : '열끗'}로 변경! (1회 변경 완료 · 현재 ${nsc}점)`, k: 'good' });
       if (st.lastAction) st.lastAction.events = [...(st.lastAction.events || []), `🃏 국진 → ${next === 'ssangpi' ? '쌍피' : '열끗'} (1회 변경)`];
       updateBisang(st);
+      return { ok: true };
+    }
+
+    if (st.phase === 'gwangSell') {
+      const gs = st.gwangSell;
+      if (!gs) return { ok: false };
+      if (!a || a.type !== 'gwangsel') return { ok: false, error: '✋ 치기 또는 🃏 광팔기를 골라 주세요.' };
+      if (gs.decided[pid]) return { ok: false, error: '이미 선택했어요.' };
+      if (!gs.pending.includes(pid)) return { ok: false, error: '참가자가 아니에요.' };
+      const choice = a.choice === 'play' || a.choice === 'sell' ? a.choice : null;
+      if (!choice) return { ok: false, error: '✋ 치기 또는 🃏 광팔기를 골라 주세요.' };
+      const N = st.allIds.length;
+      if (choice === 'sell' && (N - 3) - gsSellCount(gs) <= 0) return { ok: false, error: '관전 자리가 다 찼어요. ✋ 치기로 참여해 주세요.' };
+      sfxReset(st);
+      gs.decided[pid] = choice; gs.auto[pid] = false;
+      gs.pending = gs.pending.filter((x) => x !== pid);
+      if (choice === 'sell') {
+        st.banner = { kind: 'gwangSell', pid, text: `🃏 ${st.names[pid]}님 광팔기! (이번 판 관전)` };
+        sfxPush(st, 'prompt', 0);
+        sfxPush(st, 'say', 160, '광팔기!');
+        st.log.push({ t: `🃏 ${st.names[pid]} 님 광팔기 선택 — 이번 판은 👀 관전!`, k: 'info' });
+      } else {
+        st.banner = { kind: 'gwangPlay', pid, text: `✋ ${st.names[pid]}님 치기! (이번 판 참여)` };
+        sfxPush(st, 'match', 0);
+        sfxPush(st, 'say', 160, '치기!');
+        st.log.push({ t: `✋ ${st.names[pid]} 님 치기 선택 — 이번 판 참여!`, k: 'good' });
+      }
+      // 인원 제약 자동 처리: 3명이 '치기' 확정 → 남은 사람 전원 광팔기 / 남은 사람 = 남은 자리 → 전원 치기 확정
+      const pN = gsPlayCount(gs), u = gs.pending.length;
+      if (pN >= 3 || u === 3 - pN) {
+        const fill = pN >= 3 ? 'sell' : 'play';
+        for (const id of gs.pending.slice()) {
+          gs.decided[id] = fill; gs.auto[id] = true;
+          if (fill === 'sell') {
+            st.log.push({ t: `🃏 ${st.names[id]} 님은 남은 자리 자동 광팔기 — 👀 관전!`, k: 'info' });
+            sfxPush(st, 'say', 520, '광팔기!');
+          } else {
+            st.log.push({ t: `✋ ${st.names[id]} 님은 남은 자리 자동 치기 확정!`, k: 'good' });
+          }
+        }
+        gs.pending = [];
+      }
+      if (gs.pending.length === 0) finalizeGwangSell(st);
       return { ok: true };
     }
 
@@ -915,6 +1148,12 @@ export default {
 
   bot(st) {
     if (st.phase === 'done') return null;
+    if (st.phase === 'gwangSell') {
+      const gs = st.gwangSell;
+      if (!gs || !gs.pending.length) return null;
+      try { return { type: 'gwangsel', choice: botGwangSellChoice(st, gs.pending[0]) }; }
+      catch (e) { return { type: 'gwangsel', choice: 'play' }; }
+    }
     if (st.phase === 'pick') {
       const pk = st.pick;
       if (!pk || !pk.options.length) return null;
@@ -946,6 +1185,32 @@ export default {
   },
 
   view(st, viewerId) {
+    if (st.phase === 'gwangSell' && st.gwangSell) {
+      const gs = st.gwangSell;
+      const decided = { ...gs.decided };
+      const p = gsPlayCount(gs), s = gsSellCount(gs);
+      const myPreview = viewerId && gs.preview[viewerId] ? gs.preview[viewerId].slice() : [];
+      return {
+        phase: 'gwangSell', players: st.players, me: viewerId, actorId: this.actorId(st),
+        activeIds: st.allIds.slice(), spectatorIds: [], allCount: st.allIds.length,
+        turnId: this.actorId(st), threshold: 3, unit: st.unit, starterId: st.starterId || st.allIds[0], starterFromWinner: !!st.starterFromWinner,
+        myHand: [], handCounts: {}, floor: [], deckCount: 0, taken: {}, scores: {},
+        gos: {}, lastOffer: {}, lastAction: null, goStop: null, pick: null,
+        log: st.log.slice(-22), result: null, ppeokCount: {}, instantDeltas: { ...st.instantDeltas },
+        bonusCount: st.opts.bonusCount, turnsPlayed: {}, gukjinMode: {}, gukjinSwitched: {}, canSwitchGukjin: false,
+        bisang: {}, bisangFlash: [], banner: st.banner || null,
+        seq: st.sfx ? st.sfx.seq : 0, sfx: st.sfx ? { seq: st.sfx.seq, ev: st.sfx.ev } : null,
+        isSpectator: false, spectatorFee: st.opts.spectatorFee || 0, speed: st.opts.speed, gwangSellMode: st.opts.gwangSellMode,
+        // 상대 미리보기 카드는 절대 넣지 않는다 — myPreview 는 보는 사람 본인 것만!
+        gwangSell: {
+          order: gs.order.slice(), pending: gs.pending.slice(), decided, auto: { ...gs.auto },
+          myChoice: viewerId ? (decided[viewerId] || null) : null, myPreview, previewCount: GWANGSELL_PREVIEW,
+          playCount: p, sellCount: s, needPlay: Math.max(0, 3 - p), sellMax: st.allIds.length - 3,
+          sellLeft: Math.max(0, (st.allIds.length - 3) - s), canChoose: !!(viewerId && gs.pending.includes(viewerId)),
+          total: st.allIds.length,
+        },
+      };
+    }
     const scores = {};
     for (const id of st.ids) {
       const s = scoreHwatu(st.taken[id], st.gukjinMode[id]);
@@ -983,6 +1248,7 @@ export default {
   },
 
   render(view, ctx) {
+    if (view.phase === 'gwangSell' && view.gwangSell) { renderGwangSell(view, ctx); return; }
     const { root } = ctx;
     const me = view.me;
     const nameOf = (id) => view.players.find((p) => p.id === id)?.name || '';

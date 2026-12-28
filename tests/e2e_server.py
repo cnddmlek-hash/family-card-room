@@ -377,17 +377,21 @@ try:
         okC = wait_fn(C, "() => window.__fcr.S.screen === 'lobby'", 5000)
         check('방장 B 로비 복귀 → 게스트 C도 로비로', okC)
 
-        # 정원 초과 관전(광팔기): 고스톱 4명 → 3명 진행 + 1명 👀 관전
+        # 정원 초과 관전(광팔기): 고스톱 4명 → 3명 진행 + 1명 👀 관전 (fcr-v8: 자동 지정 모드로 확인 · 순서는 무작위)
         ov = B.evaluate("""() => {
           const o = window.__fcr.S.online;
           o.players.push({ id: 't3', name: '수아', emoji: '👧', handle: '', coins: 100000, isHost: false, isBot: false, connected: true });
           o.players.push({ id: 't4', name: '할머니', emoji: '👵', handle: '', coins: 100000, isHost: false, isBot: false, connected: true });
-          window.__fcr.startGame('gostop', {});
+          window.__fcr.startGame('gostop', { gwangSellMode: 'auto' });
           const s = window.__fcr.S.session;
-          return { players: o.players.length, active: s && s.view ? s.view.activeIds : null, spectators: s && s.view ? s.view.spectatorIds : null, hasView: !!(s && s.view) };
+          const all = s && s.state ? s.state.allIds.slice() : [];
+          return { players: o.players.length, all, active: s && s.view ? s.view.activeIds : null, spectators: s && s.view ? s.view.spectatorIds : null, hasView: !!(s && s.view) };
         }""")
         B.wait_for_timeout(400)
-        check('정원 초과 참가자는 👀 광팔기·관전 (고스톱 4명 → 3명 진행 + 할머니 관전)', ov['active'] and len(ov['active']) == 3 and ov['spectators'] == ['t4'] and B.locator('.gs-spectators').count() >= 1, ov)
+        check('정원 초과 참가자는 👀 광팔기·관전 (고스톱 4명 → 3명 진행 + 1명 관전 · 순서 무작위)',
+              ov['active'] and len(ov['active']) == 3 and len(ov['spectators']) == 1
+              and sorted(list(ov['active']) + list(ov['spectators'])) == sorted(ov['all'])
+              and B.locator('.gs-spectators').count() >= 1, ov)
         B.evaluate("() => { const o = window.__fcr.S.online; if (o) o.players = o.players.filter(p => p.id !== 't3' && p.id !== 't4'); }")
         B.locator('[data-g="back"]').first.click(); B.wait_for_timeout(200)
         if B.locator('[data-cf="ok"]').count(): B.locator('[data-cf="ok"]').click()
