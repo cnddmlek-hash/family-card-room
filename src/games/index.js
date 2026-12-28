@@ -1,4 +1,10 @@
-// 게임 등록표 — 가족 카드방 19가지 게임 (fcr-v10: 19번째 — 전통 윷놀이)
+// 놀이방 fcr-v11 · 25종
+import race from './race.js';
+import travel from './travel.js';
+import flick from './flick.js';
+import yacht from './yacht.js';
+import croc from './croc.js';
+import pool from './pool.js';
 import gostop from './gostop.js';
 import seotda from './seotda.js';
 import onecard from './onecard.js';
@@ -26,6 +32,7 @@ export const GAMES = [
   gostop, seotda, onecard, oldmaid, blackjack, highlow, holdem, indianpoker,
   memory, hula, sevenpoker, omok, ataxx,
   minesweeper, connect4, liar, chosung, drawquiz, yutnori,
+  race, travel, flick, yacht, croc, pool,
 ];
 
 // 기존 13게임 카테고리 (신규 게임은 각 모듈에 cat 필드가 이미 있다)

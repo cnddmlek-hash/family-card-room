@@ -243,7 +243,7 @@ export default {
     root.innerHTML = `
       <div class="game-board ok-board-wrap felt">
         <div class="pchips">${chips}</div>
-        <div class="ok-board" role="grid" aria-label="오목판 ${N}×${N}">${cells}</div>
+        <div class="ok-zoom"><div class="ok-board" role="grid" aria-label="오목판 ${N}×${N}">${cells}</div></div>
         ${bar}
         <div class="ok-foot">
           <span class="ok-meta">판돈 ${fmt(view.stake)}코인 · ${view.moves}수</span>

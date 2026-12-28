@@ -13,7 +13,8 @@ import { qrMatrix } from '../src/qr.js';
 import { HWATU, BONUS_CARDS, BONUS_IDS, goStopDeck, fullDeck48, fullDeck51, seotdaDeck20, getHwatu, isBonusCard, hwatuSVG, hwatuBackSVG } from '../src/hwatu.js';
 import { deck52, deck54, getCard, cardSVG, SUITS, RANK_LABEL } from '../src/cards.js';
 import { isPlayable, requiredSuit, attackVal, syncOneCard } from '../src/games/onecard.js';
-import { isOpenCard } from '../src/games/sevenpoker.js';
+import { points } from '../src/games/yacht.js';
+import { isOpenCard, bestFive } from '../src/games/sevenpoker.js';
 import { msPlaceMines, msCountAdj, msNeighbors, msOpenCascade, MS_SIZES } from '../src/games/minesweeper.js';
 import { c4DropRow, c4WinLine, c4LegalCols, C4_ROWS, C4_COLS } from '../src/games/connect4.js';
 import { LIAR_WORDS, LIAR_TOPICS, LIAR_HINTS, liarTally, normLiarText, liarWordCount } from '../src/games/liar.js';
@@ -2012,6 +2013,8 @@ function simulate(game, nPlayers, opts = {}) {
 
 // 일반 게임 설정
 const SIM_CONFIG = {
+  race:[{n:1},{n:20}],travel:[{n:2},{n:6,opts:{teams:'pair'}}],yacht:[{n:1},{n:6}],
+  flick:[{n:2},{n:4}],pool:[{n:2},{n:4}],croc:[{n:2},{n:20}],
   gostop: [{ n: 2 }, { n: 3 }, { n: 4 }, { n: 6 }],
   seotda: [{ n: 2 }, { n: 3 }, { n: 4 }],
   onecard: [{ n: 2 }, { n: 4 }, { n: 6 }],
@@ -2361,14 +2364,14 @@ for (const game of GAMES) {
 // ---------- 22. fcr-v9: 신규 게임 5종(지뢰찾기 배틀·사목·라이어 게임·초성 퀴즈·그림 퀴즈) + ⇄ 카드 정리 + 카테고리 ----------
 {
   // ---- 22-1. 카탈로그 18게임 · 카테고리 ----
-  eq('fcr-v10: 로비 게임 카탈로그 총 19게임', GAMES.length, 19);
+  eq('fcr-v10: 로비 게임 카탈로그 총 25게임', GAMES.length, 25);
   const newIds = ['minesweeper', 'connect4', 'liar', 'chosung', 'drawquiz', 'yutnori'];
   check('fcr-v9/v10: 신규 6종(지뢰찾기·사목·라이어·초성·그림 퀴즈·윷놀이) 등록 + NEW 배지',
     newIds.every((id) => GAME_BY_ID[id] && GAME_BY_ID[id].badge === 'NEW'), newIds.map((id) => [id, !!(GAME_BY_ID[id])]));
   const catCounts = {};
   for (const g of GAMES) catCounts[g.cat] = (catCounts[g.cat] || 0) + 1;
-  check('fcr-v10: 전 게임 카테고리 지정 (화투 2 · 트럼프 8 · 보드·퍼즐 6 · 파티·퀴즈 3)',
-    catCounts['화투'] === 2 && catCounts['트럼프'] === 8 && catCounts['보드·퍼즐'] === 6 && catCounts['파티·퀴즈'] === 3, catCounts);
+  check('fcr-v10: 전 게임 카테고리 지정 (화투 2 · 트럼프 8 · 보드·퍼즐 10 · 파티·퀴즈 5)',
+    catCounts['화투'] === 2 && catCounts['트럼프'] === 8 && catCounts['보드·퍼즐'] === 10 && catCounts['파티·퀴즈'] === 5, catCounts);
   check('fcr-v9: 신규 5종 인원/특성 (지뢰 1~4 · 사목 2 · 라이어 3~20 · 초성 1~20 · 그림 2~20)',
     GAME_BY_ID.minesweeper.minPlayers === 1 && GAME_BY_ID.minesweeper.maxPlayers === 4 &&
     GAME_BY_ID.connect4.minPlayers === 2 && GAME_BY_ID.connect4.maxPlayers === 2 &&
@@ -3061,33 +3064,67 @@ for (const game of GAMES) {
   }
 
   // ---- 23-13. 🎛️ 관리자(은행장) 게임별 ON/OFF — 저장 · 필터 · 차단 문구 ----
-  const ids19 = GAMES.map((g) => g.id);
+  const ids25 = GAMES.map((g) => g.id);
   eq('게임 관리: 차단 안내 문구', DISABLED_MSG, '현재 관리자가 잠시 꺼 둔 게임이에요');
   eq('게임 관리: 저장 키', DISABLED_KEY, 'fcr_disabled_games_v1');
-  eq('게임 관리: 목록 정리 — 중복 제거 · 없는 게임 id 제외 · GAMES 순서 유지', normalizeDisabled(['yutnori', 'gostop', 'yutnori', 'nope', '', null], ids19).join(','), 'gostop,yutnori');
-  check('게임 관리: 망가진 저장값·없는 게임은 빈 목록/무시', parseDisabled('{broken', ids19).length === 0 && parseDisabled(null, ids19).length === 0 && parseDisabled('["bogus"]', ids19).length === 0);
+  eq('게임 관리: 목록 정리 — 중복 제거 · 없는 게임 id 제외 · GAMES 순서 유지', normalizeDisabled(['yutnori', 'gostop', 'yutnori', 'nope', '', null], ids25).join(','), 'gostop,yutnori');
+  check('게임 관리: 망가진 저장값·없는 게임은 빈 목록/무시', parseDisabled('{broken', ids25).length === 0 && parseDisabled(null, ids25).length === 0 && parseDisabled('["bogus"]', ids25).length === 0);
   check('게임 관리: 켜기/끄기 토글 — 끄면 추가 · 다시 누르면 켜짐(제거)', (() => { const a = toggleDisabled([], 'yutnori'); const b = toggleDisabled(a, 'gostop'); const c = toggleDisabled(b, 'yutnori'); return a.join(',') === 'yutnori' && b.join(',') === 'yutnori,gostop' && c.join(',') === 'gostop'; })());
   eq('게임 관리: serializeDisabled — 중복 제거한 JSON 배열', serializeDisabled(['gostop', 'gostop', 'yutnori']), '["gostop","yutnori"]');
   {
     const fake = { data: {}, getItem(k) { return k in this.data ? this.data[k] : null; }, setItem(k, v) { this.data[k] = String(v); } };
     const off = ['yutnori', 'liar'];
-    check('게임 관리: localStorage 저장/불러오기 라운드트립 (불러올 때 GAMES 순서로 정리)', saveDisabled(fake, off) && fake.data[DISABLED_KEY] === '["yutnori","liar"]' && loadDisabled(fake, ids19).join(',') === 'liar,yutnori', fake.data);
-    check('게임 관리: 저장소가 없거나 망가져도 안전(빈 목록)', loadDisabled(null, ids19).length === 0 && loadDisabled({ getItem() { throw new Error('x'); } }, ids19).length === 0);
+    check('게임 관리: localStorage 저장/불러오기 라운드트립 (불러올 때 GAMES 순서로 정리)', saveDisabled(fake, off) && fake.data[DISABLED_KEY] === '["yutnori","liar"]' && loadDisabled(fake, ids25).join(',') === 'liar,yutnori', fake.data);
+    check('게임 관리: 저장소가 없거나 망가져도 안전(빈 목록)', loadDisabled(null, ids25).length === 0 && loadDisabled({ getItem() { throw new Error('x'); } }, ids25).length === 0);
   }
   {
     const off = ['yutnori', 'gostop'];
     const visible = visibleGames(GAMES, off, false);
     const allForManager = visibleGames(GAMES, off, true);
-    check('게임 관리: 일반 로비엔 꺼진 게임 숨김(19→17) · 은행장(관리자) 화면엔 전부 보임(꺼짐 배지용)',
-      visible.length === 17 && !visible.some((g) => g.id === 'yutnori' || g.id === 'gostop') && allForManager.length === 19 && countDisabled(off) === 2 && isDisabledGame(off, 'yutnori') && !isDisabledGame(off, 'liar'));
-    check('게임 관리: 꺼 둔 게임이 없으면 19개 모두 보임 · 모두 켜기(빈 목록)로 복구',
-      visibleGames(GAMES, [], false).length === 19 && visibleGames(GAMES, normalizeDisabled([], ids19), false).length === 19 && countDisabled([]) === 0);
+    check('게임 관리: 일반 로비엔 꺼진 게임 숨김(25→23) · 은행장(관리자) 화면엔 전부 보임(꺼짐 배지용)',
+      visible.length === 23 && !visible.some((g) => g.id === 'yutnori' || g.id === 'gostop') && allForManager.length === 25 && countDisabled(off) === 2 && isDisabledGame(off, 'yutnori') && !isDisabledGame(off, 'liar'));
+    check('게임 관리: 꺼 둔 게임이 없으면 25개 모두 보임 · 모두 켜기(빈 목록)로 복구',
+      visibleGames(GAMES, [], false).length === 25 && visibleGames(GAMES, normalizeDisabled([], ids25), false).length === 25 && countDisabled([]) === 0);
     const after = toggleDisabled(toggleDisabled(off, 'yutnori'), 'gostop');
-    check('게임 관리: 꺼진 두 게임을 하나씩 다시 켜면 빈 목록 → 로비 19개 복구',
-      after.length === 0 && visibleGames(GAMES, after, false).length === 19);
+    check('게임 관리: 꺼진 두 게임을 하나씩 다시 켜면 빈 목록 → 로비 25개 복구',
+      after.length === 0 && visibleGames(GAMES, after, false).length === 25);
   }
 }
 
+// ---------- fcr-v11 ----------
+{
+  const p = makePlayers(2);
+  for (const id of ['race','travel','yacht','croc','flick','pool']) {
+    const g = GAME_BY_ID[id], st = g.create(p, {balances:balancesFor(p,100000)});
+    const a = g.bot(st), before = JSON.stringify(st);
+    check(id+' 차례가 아닌 참가자와 오래된 입력 거부',
+      !g.action(st,p[1].id,a).ok && !g.action(st,p[0].id,{...a,seq:-1}).ok && JSON.stringify(st)===before);
+  }
+  const g=GAME_BY_ID.race,s=g.create(p,{balances:balancesFor(p,100)});
+  check('경마 잔액 초과 거부',!g.action(s,p[0].id,{type:'stake',i:500}).ok);
+  for(const player of p){
+    g.action(s,player.id,{type:'stake',i:100});
+    g.action(s,player.id,{type:'pick',i:2});
+  }
+  check('경마 전원 동일 말 적중 또는 미적중 단일 정산',s.order.length===6&&new Set(s.order).size===6&&Object.values(s.result.deltas).every(d=>d===(s.order[0]===2?500:-100)));
+  const c=GAME_BY_ID.croc,t=c.create(p,{});
+  check('악어 함정은 공개하지 않음',[null,...t.ids].every(id=>!Object.hasOwn(c.view(t,id),'secret')));
+  c.action(t,p[0].id,{type:'tooth',i:t.secret});
+  check('악어 함정 탈락과 생존자 우승',t.result.winners[0]===p[1].id);
+  check('요트와 풀하우스 구분',points([6,6,6,6,6])[11]===50 && points([3,3,3,2,2])[8]===13);
+  check('주사위 연속 점수',points([1,2,3,4,5])[10]===30 && points([2,3,4,5,5])[9]===15);
+  const w=GAME_BY_ID.travel,u=w.create(makePlayers(4),{teams:'pair'});
+  check('도시 팀전과 거래 순서',u.team && !w.action(u,u.ids[0],{type:'buy'}).ok);
+  for(const id of ['pool','flick']){
+    const game=GAME_BY_ID[id],st=game.create(p,{}),a=game.bot(st);
+    check(id+' 과도한 발사 속도 거부',!game.action(st,p[0].id,{...a,x:100}).ok);
+    const copy=JSON.parse(JSON.stringify(st));
+    game.action(st,p[0].id,a);game.action(copy,p[0].id,a);
+    check(id+' 동일 샷의 최종 위치 일치',JSON.stringify(st.pieces)===JSON.stringify(copy.pieces));
+  }
+  const seven=deck52().slice(0,7),ev=evaluate7(seven),five=bestFive(seven,ev);
+  check('세븐포커 공개 패 7장 중 기존 족보와 같은 5장 강조',five.length===5&&compareEval(ev,evaluate7(five))===0);
+}
 // ---------- 결과 공개 ----------
 const summary = { total: results.length, passed: results.length - failed, failed, results };
 window.__testResult = summary;

@@ -220,7 +220,7 @@ with sync_playwright() as p:
     check("아빠 계정 생성(기본 100,000코인)", balances(pg).get('아빠') == 100000, balances(pg))
     check("로비에 아빠 자리 표시", pg.locator('.seat-row').count() == 1 and '아빠' in pg.locator('#room-panel').inner_text())
     check("상단바 효과음 토글(🔊) 표시", pg.locator('[data-top="sound"]').count() == 1)
-    check("로비: 19가지 게임 카드(정원 20명 · /20명 표시)", pg.locator('.game-card').count() == 19 and '19가지' in pg.locator('#screen').inner_text() and '1/20명' in pg.locator('#room-panel').inner_text(), pg.locator('.game-card').count())
+    check("로비: 25가지 게임 카드(정원 20명 · /20명 표시)", pg.locator('.game-card').count() == 25 and '25가지' in pg.locator('#screen').inner_text() and '1/20명' in pg.locator('#room-panel').inner_text(), pg.locator('.game-card').count())
     check("새 게임 4종(훌라·세븐포커·오목·세균전) + fcr-v9 신규 5종(지뢰찾기·사목·라이어·초성·그림 퀴즈) 카드 + NEW 배지", all(pg.locator(f'.game-card[data-game="{gid}"]').count() == 1 for gid in ['hula','sevenpoker','omok','ataxx','minesweeper','connect4','liar','chosung','drawquiz']) and pg.locator('.game-card .gc-new').count() >= 5)
     no_overflow(pg, '로비(모바일)')
     pg.locator('.games-grid').scroll_into_view_if_needed(); pg.wait_for_timeout(200)
@@ -486,7 +486,7 @@ with sync_playwright() as p:
     pg2.locator('[data-af="skip"]').click()
     pg2.wait_for_timeout(500)
     no_overflow(pg2, '로비(데스크톱 1280×800)')
-    check("데스크톱 로비: 19게임 카드", pg2.locator('.game-card').count() == 19)
+    check("데스크톱 로비: 25게임 카드", pg2.locator('.game-card').count() == 25)
     pg2.screenshot(path=os.path.join(OUT, 'lobby-desktop.png'))
     pg2.screenshot(path=os.path.join(OUT, 'v4-lobby-desktop.png'), full_page=True)
     # 데스크톱에서 짝맞추기 한 판 + 보드 스크린샷

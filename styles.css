@@ -1292,3 +1292,165 @@ button.rc-code.rc-copy:active span { transform: translateY(2px); box-shadow: 0 1
 .gm-switch.on { background: #BFE3C8; border-color: #8FBF9F; color: #1E6B3A; }
 .gm-switch.on .gm-knob { left: 48px; }
 .gm-switch.on .gm-state { right: auto; left: 9px; }
+
+/* fcr-v11 | 보기 설정 및 공통 모바일 레이아웃 */
+.vx-tools,.vx-grid,.vx-stakes,.vx-dice{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+.vx-tools{margin:8px 0}.vx-tools button{min-height:36px;padding:4px 8px}
+.vx-setting{display:flex;gap:10px;align-items:center;min-height:51px;border-bottom:1px solid #eedbc8;font-weight:700}
+.vx-setting input{width:21px;height:21px;accent-color:#258071}
+.vx-fold{margin:8px 0 0;min-width:0}
+.vx-fold summary,.vx summary{cursor:pointer;font-size:13px;font-weight:800;padding:6px;text-align:center}
+.gs-board .vx-fold summary{color:#fff}
+.vx-tally{display:block;font-size:11px;color:#796454;line-height:1.6}
+.rd-row,.rd-name,.vx-tally,.result-title,.result-lines,.seat-info{overflow-wrap:anywhere;min-width:0;white-space:normal}
+.rd-amt{flex-shrink:0}
+.vx-large :is(.game-board,.game-card,.lobby,.modal) :is(.btn,.vx-btn,.turn-line,.action-note,.gc-desc,.rules-list,.pname,.log-row){font-size:16px;line-height:1.35}
+.vx-large :is(.btn,.vx-btn,.chip-btn,.sort-btn){min-height:46px}
+.vx-large .ok-board{width:480px;max-width:none}
+.vx-large .ok-zoom{overflow:auto;max-width:100%}
+.ok-cell.vx-aim{background:#f07847a3;border-radius:50%;outline:2px solid #993715}
+.sp-pcards{overflow:visible;flex-wrap:wrap;min-width:0}
+.sp-prow:has(.sp-ename){display:grid;grid-template-columns:1fr auto;gap:4px}
+.sp-prow:has(.sp-ename) .sp-pcards{grid-area:2/1/3/3;justify-content:center}
+.sp-ename{white-space:normal;text-align:right}
+.sp-pcards .vx-best{box-shadow:0 0 0 1.5px #e5a125}
+.sp-pcards .vx-extra{opacity:.53}
+.betbtn{white-space:nowrap}
+.bet-main-row .btn-peach{background:#ffe4df;color:#993421;border:1px solid #d9826f}
+.chip-btn.bet-quick,.bet-custom .btn.sm,.bet-custom-inp{min-height:39px}
+.bet-custom-inp,.cho-input,.chat-input{font-size:16px}
+.pickcard:active{transform:translateY(-7px);outline:3px solid #eaa345}
+@media(max-width:600px){
+ #topbar{gap:4px;padding:4px 0}
+ #topbar .brand{padding:2px;gap:2px;flex:none}
+ #topbar .brand-name{font-size:16px}
+ #topbar .top-right{min-width:0;gap:5px}
+ #topbar .srv-pill{font-size:0;width:32px;height:32px;min-height:32px;padding:0;display:grid;place-items:center;align-content:center}
+ #topbar .srv-pill:before{content:'';width:10px;height:10px;background:#a79888;border-radius:50%}
+ #topbar .srv-online:before{background:#298052}
+ #topbar .srv-checking:before{background:#ecaa28}
+ #topbar .coin-chip{min-width:0;gap:4px;padding:3px 8px;max-width:100%}
+
+ #topbar .coin-txt{min-width:0;line-height:1.4}
+ #topbar .coin-txt b,#topbar .coin-txt i{max-width:116px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:12px}
+ #topbar .coin-av{flex:none}
+
+ .game-topbar{gap:4px;flex-wrap:wrap}
+ .game-topbar .btn.sm{padding:3px 8px;min-height:38px}
+ .game-heading{gap:2px}
+ .gh-name,.gh-opts{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center}
+ .gh-opts{font-size:10px;padding:2px 5px}
+ .game-board{padding:9px}
+ .gc-top,.seat-info,.panel-title,.pt-right{flex-wrap:wrap}
+ .seat-info b,.seat-info i{max-width:100%;overflow-wrap:anywhere;white-space:normal}
+ .sp-prow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px}
+ .sp-prow .sp-pcards{grid-area:2/1/3/3;justify-content:center}
+ .sp-prow .sp-pwho{max-width:none;white-space:normal}
+ .sp-prow .sp-pcards .pcard.xs{width:min(10vw,36px)}
+ .hm-opps{gap:4px}.hm-opp{padding:3px;max-width:100%}
+ .hm-opp-name{overflow-wrap:anywhere;text-align:center}
+ .pot-box{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:3px 8px;padding:4px 8px}
+ .pot-box .pot-amt{font-size:18px}
+ .guide-row{margin:0 0 4px}
+ .bet-main-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+ .bet-main-row .btn{padding:4px;font-size:14px;overflow-wrap:anywhere}
+ .bet-main-row .btn:nth-child(3):last-child{grid-column:span 2}
+ .bet-quick-label{display:none}.bet-quick-wrap{padding:5px}
+ .bet-quick-row{gap:4px}.chip-btn.bet-quick{padding:0 7px}
+ .vx-bets{position:sticky;bottom:0;z-index:4;background:#def2e4;padding:5px;border-radius:14px;box-shadow:0 -2px 8px #2e49351a}
+ .gs-gs-board .gs-gs-list{order:3}
+ .gs-gs-board .vx-fold{order:4}
+ .gs-board .gs-opps{gap:3px;margin-bottom:4px}
+ .gs-board .gs-opp{padding:4px 6px;display:grid;align-items:center;grid-template-columns:minmax(0,1fr) auto}
+ .gs-opp .gs-pile-btn{width:58px;min-height:34px}
+ .gs-opp .gs-pile-btn>*{display:none}
+ .gs-opp .gs-pile-btn:after{content:'🔍 보기';font-size:11px;color:#514119}
+ .gs-hand .hcard{--hcard-w:48px}
+ .gs-floor{padding:4px;gap:3px}
+ .gs-floor-card{--hcard-w:40px}
+ .gs-table{gap:6px}
+ .deckpile{width:54px}.deckpile .hcard{--hcard-w:48px}
+ .gs-mine .gs-tg-cards{--hcard-w:24px}
+ .gs-board .myhand-wrap{position:sticky;bottom:0;background:#34432b;z-index:3;margin-top:4px}
+ .gs-hand{gap:4px}.hand-row:has(>:nth-child(10)){gap:3px}
+ .gs-gostop,.gs-gs-choose{position:relative;z-index:4}
+ .vx-focus:has(.game-screen) #topbar .brand-name,.vx-focus .gh-opts{display:none}
+ .vx-focus .game-board{padding:7px}
+ .vx-focus .guide-row .btn{min-height:32px}
+ .vx-focus .pchips{margin-bottom:4px}
+ .vx-focus .yut-board{padding:5px}
+ .vx-focus .gs-board .myhand-wrap{padding:3px}
+}
+@media(max-width:370px){#topbar .coin-av,#topbar .brand-name{display:none}.game-topbar .gh-name{font-size:13px}}
+@media(max-height:620px){.vx-bets,.gs-board .myhand-wrap{position:static}}
+
+/* 신작 보드 */
+.vx{max-width:590px;margin:auto;--teal:#146a61;background:linear-gradient(#fffdf9,#fff3df);text-align:center}
+.vx-players{display:flex;gap:5px;flex-wrap:wrap;justify-content:center;max-height:104px;overflow:auto;padding:3px}
+.vx-players span{background:#fff;border:1px solid #efdec7;border-radius:18px;padding:5px 8px;font-size:12px;font-weight:750;overflow-wrap:anywhere}
+.vx-players .active{background:#194d48;color:white}
+.vx-players b{color:#ad4726}.vx-players .active b{color:#fada8d}
+.vx-field{min-width:0;width:100%;margin:0;padding:0;border:0}
+.vx p{margin:8px auto;font-size:13px;font-weight:750;line-height:1.4}
+.vx .gamelog{text-align:left}
+.vx-btn{appearance:none;font:inherit;font-weight:800;font-size:14px;border-radius:13px;padding:7px 8px;border:1px solid #e9ccb3;background:#fff;color:#513925;min-height:43px;cursor:pointer;touch-action:manipulation;box-shadow:0 2px 0 #d9b498}
+.vx-btn:enabled:active{transform:translateY(2px);box-shadow:none}
+.vx-btn:disabled{cursor:default}.vx-btn.taken{background:#e1e2d7;box-shadow:none;color:#686e64}
+.vx-btn.primary,.vx-btn.chosen{background:var(--teal);color:white;border-color:#14564e;box-shadow:0 2px 0 #143d39}
+.vx-field>.primary{width:100%;margin-top:8px}
+.vx-grid{display:grid;grid-template-columns:1fr 1fr}
+.vx-grid .vx-btn{display:flex;justify-content:space-around;align-items:center}
+.vx-grid b{color:#ab451e}
+.vx-dice{gap:5px;flex-wrap:nowrap}
+.vx-dice .vx-btn{padding:1px;flex:1;font:38px/1.1 system-ui;min-height:61px}
+.vx-dice small{display:block;font:11px/1.2 sans-serif}
+.vx-map{display:grid;grid-template:repeat(5,1fr)/repeat(5,minmax(0,1fr));gap:3px;padding:4px;background:#a3d9d0;border-radius:16px;aspect-ratio:1;margin:6px auto 10px}
+.vx-map div{background:#fffdf4;border-radius:9px;display:grid;align-content:center;justify-items:center;font-size:12px;line-height:1.25}
+.vx-map small{font-size:11px;color:#16675f}.vx-map strong{color:#ac3415;letter-spacing:1px}
+.vx-map .here{background:#ffdfa6;box-shadow:inset 0 0 0 2px #c57427}
+.vx-map section{grid-area:2/2/5/5;place-self:center;font-size:13px;line-height:1.55;color:#164744;font-weight:800}
+.vx-map section b{font:38px/1.4 sans-serif}
+.vx-snout{background:linear-gradient(#83cc6a,#368649);border-radius:90px 90px 48px 48px;padding:14px 10px 22px;box-shadow:0 6px 0 #255f3e;font-size:65px;margin:15px 0}
+.vx-jaw{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:50px 4px;padding:10px 5px;border-radius:26px;background:radial-gradient(ellipse at bottom,#e3767d 30%,#76263e 32%);border:5px solid #285a36}
+.vx-jaw .vx-btn{min-height:56px;padding:0;border-radius:7px 7px 20px 20px}
+.vx-jaw .vx-btn:nth-child(n+7){border-radius:20px 20px 7px 7px}
+.vx-jaw .vx-btn[disabled]{opacity:.22}
+.vx-track{background:#e1bc86;padding:6px;border-radius:15px;border:4px solid #83543e}
+.vx-track>div{display:flex;align-items:center;gap:6px;height:44px;border-bottom:1px dashed #fff}
+.vx-track b{background:var(--silk);color:white;border-radius:8px;width:60px;padding:6px 0;font-size:12px}
+.vx-track span{position:relative;flex:1;margin-right:32px}
+.vx-track span:after{content:'';position:absolute;right:-30px;top:-21px;width:5px;height:43px;background:repeating-linear-gradient(#fff 0 5px,#332920 5px 10px)}
+.vx-track i{position:absolute;top:0;left:0;font:26px/1 sans-serif;transform:translateY(-50%) scaleX(-1);z-index:1}
+.vx-ranking{font-size:15px;font-weight:850;line-height:1.8;margin:12px 0}
+.vx-table{display:block;width:100%;max-width:400px;height:auto;margin:8px auto;touch-action:none;border-radius:12px;box-shadow:0 0 0 6px #794733,inset 0 0 25px #33281270;background:radial-gradient(ellipse,#258a71,#135c53)}
+.vx-flick .vx-table{background:repeating-linear-gradient(0deg,#efd39b 0 19px,#d2aa71 19px 20px)}
+.vx progress{accent-color:#167568;max-width:60%;margin-right:12px}
+#topbar .coin-chip .btn-wallet{display:inline-flex;align-items:center;min-height:28px;background:#ffe5cb;border-radius:12px;box-shadow:none;padding:0 6px;color:#794011;font-size:12px}
+.vx-large .vx-dice .vx-btn{font:36px/1.1 system-ui}
+.vx-large .vx-dice small{font-size:12px}
+.vx-large .gs-hand .hcard{--hcard-w:56px}
+.vx-large .ok-board{touch-action:pan-x pan-y}
+.ok-lastdot{height:43%;width:43%}
+.hu-meld{max-width:100%}.hu-meld-cards{flex-wrap:wrap}.hu-meld-head{white-space:normal;overflow-wrap:anywhere}
+.hl-text{font-size:16px;font-weight:900}
+.vx .vx-power{margin:15px 0 6px}
+.vx .vx-table{max-width:380px}
+.dq-head{flex-wrap:wrap}
+.dq-board.vx-wide{padding:4px}
+.dq-board.vx-wide .dq-canvas-wrap{position:relative;left:50%;transform:translateX(-50%);width:min(100vw - 6px,720px)}
+.dq-board.vx-wide .dq-canvas{width:100%}
+.dq-tool,.dq-color,.vx-expand{min-height:40px}
+.liar-vote-btn{overflow-wrap:anywhere;min-height:48px}
+@media(max-width:600px){
+ .ip-seats:has(.ip-seat:nth-child(4)){display:grid;grid-template-columns:1fr 1fr}
+ .ip-card-label,.ip-stack{font-size:13px}
+ .ip-name{font-size:14px;overflow-wrap:anywhere}
+ .yut-board{gap:5px}.yut-board-wrap{max-width:318px}.yut-roll-btn,.yut-opt{min-height:44px}
+ .yut-res:not(.chip){min-height:38px}
+ .game-board .pchips{max-width:100%;flex-wrap:wrap}
+ .cho-input,.dq-guess-bar input{font-size:16px;scroll-margin:100px 0}
+ .ms-cell{touch-action:manipulation}
+ .vx-players span{line-height:1.4}
+ .rd-row{flex-wrap:wrap;gap:6px}
+ .vx-wide .dq-canvas-wrap{max-width:calc(100vw - 8px)}
+}

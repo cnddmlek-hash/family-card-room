@@ -6,6 +6,18 @@ import { sortHandForDisplay, sortButtonHtml } from '../cardsort.js';
 import { evaluate7, compareEval } from './holdem.js';
 import { startRound, postBet, actBet, toCall, potOf, activeIds, canAct, nextActorFrom, buildPots, betControlsHtml } from '../betting.js';
 
+// 표시 전용. 기존 판정과 동일한 다섯 장만 강조한다.
+export function bestFive(cards, evaluation) {
+  if (!evaluation || cards.length !== 7) return [];
+  for (let i = 0; i < 6; i++) {
+    for (let j = i + 1; j < 7; j++) {
+      const five = cards.filter((_, k) => k !== i && k !== j);
+      if (compareEval(evaluate7(five), evaluation) === 0) return five;
+    }
+  }
+  return [];
+}
+
 const STREETS = ['4구', '5구', '6구', '7구'];
 // 카드 배열 인덱스: 0,1,2 = 히든(3장) · 3,4,5 = 4·5·6구 오픈 · 6 = 7구 히든
 export function isOpenCard(i) { return i >= 3 && i <= 5; }
@@ -297,7 +309,10 @@ export default {
       const isMe = p.id === me;
       const r = sdRow(p.id);
       let cardsHtml = '';
-      if (r) cardsHtml = r.cards.map((c) => pCard(c, { cls: 'xs' })).join('');
+      if (r) {
+        const best = bestFive(r.cards, r.eval);
+        cardsHtml = r.cards.map(c => pCard(c, { cls: 'xs ' + (best.includes(c) ? 'vx-best' : best.length ? 'vx-extra' : '') })).join('');
+      }
       else if (isMe && view.myCards) {
         // fcr-v9: ⇄ 정리 — 내 카드만 표시용으로 정렬하고, 공개(4·5·6구)/히든 표시는 카드 원래 자리에 그대로 따라간다
         const sorted = sortHandForDisplay('sevenpoker', view.myCards);
