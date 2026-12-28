@@ -1,6 +1,7 @@
 // 도둑잡기 (올드메이드) — 52장 + 조커 1장, 2~6인
 import { shuffle, bindActs, esc, logHtml } from '../core.js';
 import { deck52, cardName, getCard, pCard, cardBackSVG } from '../cards.js';
+import { sortHandForDisplay, sortButtonHtml } from '../cardsort.js';
 
 const BONUS = 3000;
 
@@ -182,7 +183,7 @@ export default {
     let myHand = '';
     if (me && view.phase !== 'done') {
       myHand = view.myHand.length
-        ? view.myHand.map((c) => pCard(c)).join('')
+        ? sortHandForDisplay('oldmaid', view.myHand).map((c) => pCard(c)).join('')
         : '<div class="empty-note">내 카드를 모두 털었어요! 🎉</div>';
     }
     let center = '';
@@ -202,7 +203,7 @@ export default {
         <div class="pchips">${seats}</div>
         ${center}
         <div class="myhand-wrap">
-          <div class="hand-label">내 손패 ${me ? `(${view.myHand.length}장)` : ''}</div>
+          <div class="hand-label">내 손패 ${me ? `(${view.myHand.length}장) ${sortButtonHtml('oldmaid')}` : ''}</div>
           <div class="hand-row">${myHand}</div>
         </div>
         <div class="gamelog">${logHtml(view.log)}</div>

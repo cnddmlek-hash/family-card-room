@@ -3,7 +3,8 @@ import { esc, fmt, uid, timeAgo, BOT_PROFILES, logHtml, shuffle, pickBotProfile 
 import { toast, showModal, closeAllModals, hasOpenModal, closeTopModal } from './ui.js';
 import * as audio from './audio.js';
 import * as wallet from './wallet.js';
-import { GAMES, GAME_BY_ID } from './games/index.js';
+import { GAMES, GAME_BY_ID, GAME_CATS } from './games/index.js';
+import { cycleSortMode, sortModeLabel } from './cardsort.js';
 import { qrSVG } from './qr.js';
 import { getHwatu, hwatuSVG } from './hwatu.js';
 import { pCard } from './cards.js';
@@ -20,6 +21,7 @@ const S = {
   screen: 'lobby',        // 'lobby' | 'game'
   tab: 'local',           // 로비 탭: 'local' | 'online'
   mode: 'local',          // 'local' | 'host' | 'guest'
+  gameCat: 'all',         // fcr-v9: 로비 카테고리 칩 ('all' | '화투' | '트럼프' | '보드·퍼즐' | '파티·퀴즈')
   local: { seats: [], wins: {}, seq: 1 },
   online: null,           // { code, hostApi|guestApi, meId, players:[], wins:{} }
   session: null,
@@ -158,6 +160,8 @@ function renderLobby() {
   const scr = $('#screen');
   const tab = S.mode === 'local' ? S.tab : 'online';
   const chatFocus = captureChatFocus();
+  const cat = S.gameCat || 'all';
+  const shownGames = cat === 'all' ? GAMES : GAMES.filter((g) => g.cat === cat);
   scr.innerHTML = `
     <div class="lobby">
       <section class="hero">
@@ -173,9 +177,13 @@ function renderLobby() {
           ${tab === 'local' ? localRoomHtml() : onlineRoomHtml()}
         </section>
         <section class="panel games-panel">
-          <div class="panel-title"><span>🎮 게임 고르기</span><small>${S.mode === 'guest' ? '방장이 게임을 골라요!' : '탭해서 시작!'}</small></div>
+          <div class="panel-title"><span>🎮 게임 고르기</span><small>${S.mode === 'guest' ? '방장이 게임을 골라요!' : `탭해서 시작! (${shownGames.length}/${GAMES.length})`}</small></div>
+          <div class="cat-chips" role="tablist" aria-label="게임 카테고리">
+            <button type="button" class="cat-chip ${cat === 'all' ? 'on' : ''}" data-lobby="cat" data-cat="all">전체 ${GAMES.length}</button>
+            ${GAME_CATS.map((c) => `<button type="button" class="cat-chip ${cat === c ? 'on' : ''}" data-lobby="cat" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}
+          </div>
           <div class="games-grid">
-            ${GAMES.map((g) => {
+            ${shownGames.map((g) => {
               const persons = S.mode === 'local' ? localMembers().length : (S.online ? S.online.players.length : 0);
               const enough = persons >= g.minPlayers;
               return `<button class="game-card ${S.mode === 'guest' ? 'locked' : ''} ${enough ? '' : 'need-more'}" data-game="${g.id}" ${S.mode === 'guest' ? 'disabled' : ''}>
@@ -313,6 +321,7 @@ function onLobbyClick(e) {
   if (!t) return;
   if (t.dataset.game) { openGameStartModal(t.dataset.game); return; }
   const cmd = t.dataset.lobby;
+  if (cmd === 'cat') { S.gameCat = t.dataset.cat || 'all'; renderLobby(); return; }
   if (cmd === 'tab-local') { S.tab = 'local'; renderLobby(); }
   else if (cmd === 'tab-online') { S.tab = 'online'; renderLobby(); }
   else if (cmd === 'seat-add') modalAccountPicker();
@@ -2058,7 +2067,7 @@ function startGame(gameId, opts = {}, meta = {}) {
   } else {
     chosen = shuffle(chosenBase.slice());
   }
-  const players = chosen.map((m) => ({ id: m.id, name: m.name, emoji: m.emoji }));
+  const players = chosen.map((m) => ({ id: m.id, name: m.name, emoji: m.emoji, isBot: !!m.isBot }));
   const bench = membersAll.slice(game.maxPlayers).map((m) => ({ id: m.id, name: m.name, emoji: m.emoji, isBot: !!m.isBot }));
   const balances = {};
   for (const m of chosen) balances[m.id] = memberCoins(m);
@@ -2106,11 +2115,18 @@ function gostopPace(s) {
   return GOSTOP_PACE[speedOf(s)] || GOSTOP_PACE.normal;
 }
 function botDelay(s, st) {
-  if (!s || s.gameId !== 'gostop') return 780;
-  const pace = gostopPace(s);
-  const ph = st && st.phase;
-  if (ph === 'pick' || ph === 'goStop' || ph === 'gwangSell') return pace.botDecision;
-  return pace.botTurn;
+  if (s && s.gameId === 'gostop') {
+    const pace = gostopPace(s);
+    const ph = st && st.phase;
+    if (ph === 'pick' || ph === 'goStop' || ph === 'gwangSell') return pace.botDecision;
+    return pace.botTurn;
+  }
+  // fcr-v9 신규 5종 봇 텀
+  if (s && s.gameId === 'drawquiz') return st && st.phase === 'draw' ? 1400 : 1000;
+  if (s && s.gameId === 'chosung') return 1100;
+  if (s && s.gameId === 'liar') return 950;
+  if (s && (s.gameId === 'minesweeper' || s.gameId === 'connect4')) return 820;
+  return 780;
 }
 
 // 봇 행동 실행 — 실패(거부)하면 안전한 대체 행동을 시도해 절대 멈추지 않게 한다.
@@ -2137,7 +2153,7 @@ function runBotAction(s, game, st, actorId) {
       if (r3 && r3.ok !== false && !r3.error) { s.botFailKey = null; s.botFails = 0; return true; }
     } catch (e) { /* next */ }
   }
-  const fallbacks = [{ type: 'draw' }, { type: 'fold' }, { type: 'check' }, { type: 'call' }, { type: 'pass' }, { type: 'stand' }, { type: 'bank' }, { type: 'declare' }];
+  const fallbacks = [{ type: 'draw' }, { type: 'fold' }, { type: 'check' }, { type: 'call' }, { type: 'pass' }, { type: 'stand' }, { type: 'bank' }, { type: 'declare' }, { type: 'done' }];
   for (const fb of fallbacks) {
     try {
       const r2 = game.action(st, actorId, fb);
@@ -2400,10 +2416,11 @@ function sendGameAction(action) {
     if (r && r.error) { toast('⚠️ ' + r.error, 'warn'); return; }
     hostSync(s);
   } else if (S.mode === 'guest') {
-    // 원카드! 외치기/잡기 · 고스톱 광팔기 선택은 차례와 상관없이 해당 참가자가 누를 수 있다
+    // 원카드! 외치기/잡기 · 고스톱 광팔기 선택 · anyAct 게임 액션(그림 퀴즈 정답·지뢰 깃발 등)은 차례와 무관하게 보낼 수 있다
     const anyoneCall = s.gameId === 'onecard' && action.type === 'onecard';
     const anyoneGwangSell = action && action.type === 'gwangsel';
-    if ((!s.view || s.view.actorId !== S.online.meId) && !anyoneCall && !anyoneGwangSell) { toast('지금 차례가 아니에요', 'warn'); return; }
+    const anyoneAct = !!(action && action.anyAct);
+    if ((!s.view || s.view.actorId !== S.online.meId) && !anyoneCall && !anyoneGwangSell && !anyoneAct) { toast('지금 차례가 아니에요', 'warn'); return; }
     S.online.guestApi.send({ t: 'action', action });
   }
 }
@@ -2439,15 +2456,22 @@ function ensureChatPopRoot() {
   document.body.appendChild(pop);
 }
 
+// 그림 퀴즈(fcr-v9): 정답을 맞힐 차례인 사람은 채팅 입력창으로 정답을 보낸다
+function drawQuizGuessActive() {
+  const s = S.session;
+  return !!(s && S.screen === 'game' && s.gameId === 'drawquiz' && s.view && s.view.canGuess);
+}
+
 // 화면(게임·온라인 방) 안에 끼워 넣는 채팅 바 마크업
 function chatBarHtml() {
+  const ph = drawQuizGuessActive() ? '🎨 정답을 여기에 입력! (그림 퀴즈)' : `한 줄 응원 한마디 (최대 ${CHAT_MAX_LEN}자)`;
   return `<section class="chat-dock" id="chat-dock" aria-label="이모티콘 · 한 줄 채팅">
       <div class="chat-ticker" id="chat-ticker" aria-live="polite"></div>
       <div class="chat-emojis" role="group" aria-label="빠른 이모티콘">
         ${CHAT_EMOJIS.map((e) => `<button type="button" class="chat-emoji" data-chat-emoji="${e}" aria-label="${e} 보내기">${e}</button>`).join('')}
       </div>
       <form class="chat-input-row" id="chat-form" autocomplete="off">
-        <input id="chat-input" class="chat-input" type="text" maxlength="${CHAT_MAX_LEN}" placeholder="한 줄 응원 한마디 (최대 ${CHAT_MAX_LEN}자)" enterkeyhint="send" aria-label="짧은 채팅 입력" value="${esc(S.chatDraft || '')}">
+        <input id="chat-input" class="chat-input" type="text" maxlength="${CHAT_MAX_LEN}" placeholder="${esc(ph)}" enterkeyhint="send" aria-label="짧은 채팅 입력" value="${esc(S.chatDraft || '')}">
         <button type="submit" class="chat-send" id="chat-send" data-chat-send>보내기</button>
       </form>
     </section>`;
@@ -2469,6 +2493,14 @@ function bindChatUi() {
     e.preventDefault();
     const inp = f.querySelector('#chat-input');
     const text = ((inp && inp.value) || '').trim();
+    // 그림 퀴즈: 정답을 맞힐 차례인 사람이 채팅창으로 보내면 채팅 대신 게임 액션(guess)으로!
+    if (drawQuizGuessActive()) {
+      if (!text) { if (inp) inp.focus(); return; }
+      sendGameAction({ type: 'guess', text, anyAct: true });
+      if (inp) inp.value = '';
+      S.chatDraft = '';
+      return;
+    }
     if (!text) { if (inp) inp.focus(); return; }
     if (sendChat({ text })) { if (inp) inp.value = ''; S.chatDraft = ''; }
   });
@@ -2623,7 +2655,10 @@ const BOT_CHAT_LINES = [
   { re: /원카드!|원카드 잡았어요/, lines: ['원카드! 🎉', '한 장 남았어요! 😱'] },
   { re: /공격!|받아쳤어요|공격을 받아/, lines: ['받아라! 🔥', '으악 너무해 😭'] },
   { re: /광땡|장땡|땡!|로열|스트레이트 플래시|포카드|풀하우스|블랙잭|21점|5목|올인/, lines: ['가자!! 🔥', '대박! 👏'] },
-  { re: /승리|먼저 카드를 다 냈어요|다 나갔|이겼|우승/, lines: ['이겼다! 🎉', '운이 좋았네요 😆'] },
+  { re: /승리|먼저 카드를 다 냈어요|다 나갔|이겼|우승|4개 연결/, lines: ['이겼다! 🎉', '운이 좋았네요 😆'] },
+  { re: /지뢰|펑!/, lines: ['으악 펑! 💥', '지뢰였어 😱', '조심했어야지 💦'] },
+  { re: /라이어|지목됐어요/, lines: ['수상한데? 👀', '바로 너야! 🕵️'] },
+  { re: /정답!|초성|그림 완성/, lines: ['아 이거 알아! 🙋', '생각났다! ✨'] },
   { re: /나가리|무승부/, lines: ['아깝다 😭', '다음 판엔 이긴다!'] },
 ];
 const BOT_CHAT_IDLE = ['음... 🤔', '갑니다!', '기다려봐요~'];
@@ -2864,6 +2899,38 @@ function playGameSfx(gameId, prev, view) {
     if (mv > 0) { add('pop', 0); if (view.lastMove && view.lastMove.converted >= 2) add('streak', 80, Math.min(4, view.lastMove.converted - 1)); }
     if (has(/건너뛰/)) add('tap', 0);
     if (doneNow) { add('win', 80); }
+  } else if (gameId === 'minesweeper') {
+    // fcr-v9: 지뢰찾기 배틀 — 펑(지뢰)·안전 칸 열기·연쇄 오픈
+    const opened = (Number(view.revealedCount) || 0) - (Number(prev.revealedCount) || 0);
+    if (has(/펑!|지뢰를 밟/)) { add('wrong', 0); add('special', 90, 0); }
+    else if (opened > 0) { add('pop', 0); if (opened >= 3) add('streak', 80, Math.min(4, opened - 2)); }
+    if (has(/깃발을/)) add('tap', 0);
+    if (doneNow) add('win', 80);
+  } else if (gameId === 'connect4') {
+    if ((Number(view.moves) || 0) > (Number(prev.moves) || 0)) add('stone', 0);
+    if (has(/4개 연결/)) { add('win', 80); add('coinrain', 200); }
+    else if (has(/무승부/)) add('naga', 0);
+    if (doneNow) add('coinrain', 60);
+  } else if (gameId === 'liar') {
+    if (has(/힌트를 주세요|역할 확인 완료/)) add('prompt', 0);
+    else if (has(/: .+/)) add('tap', 0);
+    if (has(/투표 결과/)) add('prompt', 0);
+    if (has(/지목됐어요/)) add('alert', 0);
+    if (has(/정답! 역전|역전 승리|시민 승리|라이어 .* 승리/)) add('win', 80);
+    if (has(/빗나갔어요|땡/)) add('boop', 0);
+    if (doneNow) add('coinrain', 80);
+  } else if (gameId === 'chosung') {
+    if (has(/힌트를 열었어요/)) add('prompt', 0);
+    if (has(/정답!/)) { add('ding', 0, 1); add('coin', 80); }
+    if (has(/땡!|패스|아쉽게 못 맞혔어요/)) add('boop', 0);
+    if (has(/번째 문제/)) add('flip', 0);
+    if (doneNow) add('win', 80);
+  } else if (gameId === 'drawquiz') {
+    if (has(/그림 완성/)) add('prompt', 0);
+    if (has(/정답!/)) { add('ding', 0, 1); add('coin', 80); }
+    if (has(/땡!|패스|아쉽게 못 맞혔어요/)) add('boop', 0);
+    if (has(/번째 그림/)) add('flip', 0);
+    if (doneNow) add('win', 80);
   }
   emitSfx(evs, SFX_GENERIC_VIB);
 }
@@ -3007,6 +3074,15 @@ function renderGameScreen() {
     </div>`;
   }
   scr.onclick = (e) => {
+    // fcr-v9: ⇄ 카드 정리 버튼 (내 화면 표시용 정렬만 토글 — 게임 엔진/온라인 무관)
+    const sortBtn = e.target.closest('[data-sort-toggle]');
+    if (sortBtn) {
+      const gid = sortBtn.getAttribute('data-sort-toggle');
+      cycleSortMode(gid);
+      toast(`⇄ 정리: ${sortModeLabel(gid)}`, 'info', 1200);
+      renderGameScreen();
+      return;
+    }
     // 포커 족보 보기
     if (e.target.closest('[data-pokerguide]')) { openPokerGuide(); return; }
     // 고스톱: 먹은 패 누르면 크게 보기 모달
@@ -3436,7 +3512,8 @@ boot();
 
 // 디버그/테스트용 핸들(라이브 검증에서 사용)
 window.__fcr = {
-  S, wallet, GAME_BY_ID, GAMES, audio, srv, api,
+  S, wallet, GAME_BY_ID, GAMES, GAME_CATS, audio, srv, api,
+  cycleSortMode, sortModeLabel,
   startGame, backToLobby, openGameStartModal, openWalletModal, openTransferModal, openBonusModal,
   hostBankOpApply, setBankerOnline, onGuestBankApply, onGuestGame, loadSavedOpts, saveOpts,
   localSync, hostSync, renderGameScreen, GOSTOP_PACE,

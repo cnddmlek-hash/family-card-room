@@ -1,6 +1,7 @@
 // 원카드 — 2~6인 (52장 + 조커 2장). 2=+2, A=+3, 흑조커=+5, 컬러조커=+7 / 7=무늬 지정 / J=건너뛰기 / Q=역방향 / K=한 번 더
 import { shuffle, bindActs, esc, logHtml } from '../core.js';
 import { deck54, getCard, cardName, SUITS, pCard, cardBackSVG } from '../cards.js';
+import { sortHandForDisplay, sortButtonHtml } from '../cardsort.js';
 
 const BONUS = 3000;
 const SUIT_LIST = ['S', 'H', 'D', 'C'];
@@ -312,7 +313,8 @@ export default {
 
     const suitOverride = view.suitOverride && SUITS[view.suitOverride] ? SUITS[view.suitOverride] : null;
     const topCard = getCard(view.top);
-    const hand = (view.myHand || []).map((c) => {
+    // fcr-v9: ⇄ 정리 — 내 화면에만 적용되는 표시용 정렬 (view.playable 판정은 원본 카드 id 기준 그대로)
+    const hand = sortHandForDisplay('onecard', view.myHand || []).map((c) => {
       const ok = view.playable.includes(c);
       const dis = (!myTurn || !ok || view.phase !== 'play') ? 'disabled' : '';
       return `<button class="cardbtn ${ok && myTurn ? 'playable' : 'dim'}" ${dis} data-act='${esc(JSON.stringify({ type: 'play', card: c }))}' aria-label="${esc(cardName(c))}">${pCard(c)}</button>`;
@@ -363,7 +365,7 @@ export default {
         ${oneCallBar}
         ${bar}
         <div class="myhand-wrap">
-          <div class="hand-label">내 손패 (${(view.myHand || []).length}장)</div>
+          <div class="hand-label">내 손패 (${(view.myHand || []).length}장) ${sortButtonHtml('onecard')}</div>
           <div class="hand-row">${hand || '<div class="empty-note">손패가 없어요</div>'}</div>
         </div>
         <div class="gamelog">${logHtml(view.log)}</div>

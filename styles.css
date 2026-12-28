@@ -1071,3 +1071,144 @@ button.rc-code.rc-copy:active span { transform: translateY(2px); box-shadow: 0 1
 .qset-note { font-size: 12px; font-weight: 700; color: var(--ink2); margin: 4px 0 8px; line-height: 1.5; }
 .qset-row { margin-bottom: 10px; }
 .qset-row h4 { font-size: 13px; font-weight: 900; margin: 0 0 5px; }
+
+/* ============================================================
+   fcr-v9 — 신규 5종(지뢰찾기 배틀 · 사목 · 라이어 게임 · 초성 퀴즈 · 그림 퀴즈)
+             + ⇄ 카드 정리 버튼 + 로비 카테고리 칩
+   ============================================================ */
+/* 로비 카테고리 칩 (화투 · 트럼프 · 보드·퍼즐 · 파티·퀴즈) */
+.cat-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.cat-chip { border: 1.5px solid var(--line); background: #fff; color: var(--ink2); border-radius: 999px; padding: 6px 12px; font-size: 12.5px; font-weight: 800; cursor: pointer; min-height: 36px; white-space: nowrap; }
+.cat-chip.on { background: linear-gradient(180deg, #FF8E7D, #FF6B5A); color: #fff; border-color: transparent; box-shadow: 0 2px 0 #E05847; }
+.cat-chip:active { transform: translateY(1px); }
+
+/* ⇄ 정리 버튼 (손패 라벨 옆 콤팩트 · 내 화면 표시용 정렬) */
+.sort-btn { border: 1.5px solid var(--peach); background: rgba(255, 255, 255, .94); color: var(--ink); border-radius: 999px; padding: 3px 9px; font-size: 11px; font-weight: 800; line-height: 1.25; cursor: pointer; white-space: nowrap; min-height: 28px; }
+.sort-btn:active { transform: scale(.96); }
+.gs-board .sort-btn { background: #FFF8E7; border-color: #F2C26B; color: #5A3A12; }
+.sp-sort-label { justify-content: flex-end; margin: 2px 2px 4px; }
+
+/* ---------- 💣 지뢰찾기 배틀 ---------- */
+.ms-board { display: flex; flex-direction: column; gap: 8px; }
+.ms-info { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.ms-info-pill { background: #FFF4D9; border: 1.5px solid #F2D28B; border-radius: 999px; padding: 5px 12px; font-size: 12.5px; font-weight: 800; color: #6B4A12; }
+.ms-info-pill b { font-size: 15px; color: #B4481A; }
+.ms-flagmode { min-height: 36px; font-size: 12px; padding: 0 10px; border-radius: 999px; }
+.ms-grid { display: grid; gap: 4px; margin: 2px auto 4px; width: 100%; }
+.ms-cell { aspect-ratio: 1 / 1; border-radius: 10px; border: 1.5px solid #D9C7AE; background: linear-gradient(160deg, #FFE9C7, #F7D5A6); box-shadow: 0 2px 0 #D2B183; display: grid; place-items: center; padding: 0; cursor: pointer; font-weight: 900; min-width: 0; }
+.ms-cell:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
+.ms-cell.open { background: #FFF9EE; border-color: var(--line); box-shadow: none; cursor: default; }
+.ms-cell.closed.flagged { background: #FFE0DC; border-color: #F0A49C; }
+.ms-cell.mine { background: #FFE4DC; border-color: #E38B7C; }
+.ms-cell.boom { background: #FFD1C7; border-color: #D9534F; }
+.ms-cell:disabled { opacity: 1; }
+.ms-ico { font-size: clamp(14px, 4.2vw, 20px); line-height: 1; }
+.ms-num { font-size: clamp(13px, 3.8vw, 18px); font-weight: 900; }
+.ms-cell.n1 .ms-num { color: #2C6FD1; }
+.ms-cell.n2 .ms-num { color: #1E8A4C; }
+.ms-cell.n3 .ms-num { color: #D9483B; }
+.ms-cell.n4 .ms-num { color: #6A3EC2; }
+.ms-cell.n5 .ms-num { color: #A14E1A; }
+.ms-cell.n6 .ms-num { color: #0D8A8A; }
+.ms-cell.n7 .ms-num { color: #3E3229; }
+.ms-cell.n8 .ms-num { color: #7A6A5A; }
+
+/* ---------- 🔴 사목 (Connect 4) ---------- */
+.c4-board { display: flex; flex-direction: column; gap: 8px; }
+.c4-frame { background: linear-gradient(180deg, #5B8DE0, #3F6FC4); border-radius: 18px; padding: 22px 8px 8px; box-shadow: inset 0 3px 0 rgba(255, 255, 255, .35), 0 6px 14px rgba(50, 80, 160, .25); max-width: 420px; width: 100%; margin: 0 auto; }
+.c4-grid { display: grid; gap: 4px; }
+.c4-col { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 3px; border: 0; border-radius: 12px; background: rgba(255, 255, 255, .14); cursor: pointer; min-width: 0; }
+.c4-col:disabled { cursor: default; opacity: 1; }
+.c4-col.myturn { background: rgba(255, 255, 255, .28); }
+.c4-col.myturn:active { transform: translateY(1px); }
+.c4-cell { display: block; width: 100%; aspect-ratio: 1 / 1; border-radius: 50%; background: #FFF7EA; box-shadow: inset 0 3px 5px rgba(0, 0, 0, .22); position: relative; overflow: hidden; }
+.c4-disc { position: absolute; inset: 6%; border-radius: 50%; display: block; }
+.c4-disc.s0 { background: radial-gradient(circle at 35% 30%, #FF8F8F, #E23B45 65%, #B3242D); box-shadow: inset 0 -3px 4px rgba(0, 0, 0, .25); }
+.c4-disc.s1 { background: radial-gradient(circle at 35% 30%, #FFE08A, #F5B82E 65%, #C98A0F); box-shadow: inset 0 -3px 4px rgba(0, 0, 0, .2); }
+.c4-disc.drop { animation: c4drop .38s cubic-bezier(.25, 1.25, .5, 1); }
+@keyframes c4drop { 0% { transform: translateY(-520%); opacity: .7; } 80% { transform: translateY(8%); } 100% { transform: translateY(0); } }
+.c4-cell.win { box-shadow: 0 0 0 3px #FFE066, 0 0 12px 3px rgba(255, 214, 66, .9); }
+.c4-cell.win .c4-disc { animation: c4pulse .9s ease-in-out infinite alternate; }
+@keyframes c4pulse { from { transform: scale(.92); filter: brightness(1.1); } to { transform: scale(1.02); filter: brightness(1.3); } }
+.c4-arrow { position: absolute; top: -18px; left: 50%; transform: translateX(-50%); font-size: 14px; color: #FFF2A8; animation: c4bob .8s ease-in-out infinite alternate; pointer-events: none; }
+@keyframes c4bob { from { transform: translate(-50%, 0); } to { transform: translate(-50%, 4px); } }
+
+/* ---------- 🕵️ 라이어 게임 ---------- */
+.liar-board { display: flex; flex-direction: column; gap: 8px; }
+.liar-topic { text-align: center; align-self: center; background: #EFEAFE; border: 1.5px solid #CDBFF5; color: #4B3A8A; border-radius: 999px; padding: 4px 14px; font-size: 12.5px; font-weight: 800; }
+.liar-topic b { font-size: 14px; }
+.liar-stage { display: flex; flex-direction: column; gap: 8px; }
+.liar-role-card { background: #FFFDF8; border-radius: 18px; padding: 14px 12px; text-align: center; box-shadow: var(--shadow-sm); border: 2px solid var(--line); }
+.liar-role-card.is-liar { background: linear-gradient(160deg, #FFE3E0, #FFD1CC); border-color: #F0A49C; }
+.liar-role-card.is-citizen { background: linear-gradient(160deg, #EAF6EC, #D9F0DD); border-color: #A7D6B3; }
+.lrc-emoji { font-size: 34px; line-height: 1.1; }
+.lrc-title { font-size: 19px; font-weight: 900; margin-top: 2px; }
+.lrc-word { display: inline-block; background: #fff; border-radius: 10px; padding: 0 10px; color: #1E6B3A; box-shadow: 0 2px 0 #CBE4D0; }
+.lrc-sub { font-size: 12.5px; font-weight: 700; color: var(--ink2); line-height: 1.55; margin-top: 6px; }
+.liar-role-mini { text-align: center; border-radius: 12px; padding: 5px 10px; font-size: 12.5px; font-weight: 800; }
+.liar-role-mini.is-liar { background: #FFE3E0; color: #9A2A20; border: 1.5px solid #F0A49C; }
+.liar-role-mini.is-citizen { background: #E3F4E6; color: #1E6B3A; border: 1.5px solid #A7D6B3; }
+.liar-mystery { text-align: center; font-size: 12.5px; font-weight: 700; color: var(--ink2); }
+.liar-hints { display: flex; flex-direction: column; gap: 4px; max-height: 190px; overflow-y: auto; }
+.liar-hint-row { display: flex; align-items: center; gap: 6px; background: #FFF8EC; border: 1.5px solid var(--line); border-radius: 12px; padding: 5px 8px; font-size: 13px; font-weight: 700; }
+.lh-num { flex: 0 0 auto; width: 20px; height: 20px; border-radius: 50%; background: var(--peach-l); color: #9A5A20; font-size: 11px; font-weight: 900; display: grid; place-items: center; }
+.lh-who { flex: 0 0 auto; font-weight: 800; color: var(--ink2); white-space: nowrap; }
+.lh-text { flex: 1 1 auto; min-width: 0; word-break: break-word; }
+.liar-form { display: flex; gap: 6px; }
+.liar-input { flex: 1 1 auto; min-width: 0; height: 42px; border: 2px solid var(--line); border-radius: 12px; padding: 0 10px; font-size: 14px; font-weight: 700; background: #fff; color: var(--ink); }
+.liar-input:focus { outline: none; border-color: var(--coral); }
+.liar-votes { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; }
+.liar-vote-chip { background: #F4EFE7; border-radius: 999px; padding: 2px 8px; font-size: 11.5px; font-weight: 800; color: var(--ink2); }
+.liar-vote-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.liar-vote-btn { min-height: 44px; font-size: 13.5px; padding: 0 8px; }
+.liar-tally { display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; }
+.liar-tally-chip { background: #FFF8EC; border: 1.5px solid var(--line); border-radius: 999px; padding: 3px 9px; font-size: 12px; font-weight: 800; }
+.liar-tally-chip.is-liar { background: #FFE3E0; border-color: #F0A49C; color: #9A2A20; }
+.liar-guess-card { background: linear-gradient(160deg, #FFE3E0, #FFD1CC); border: 2px solid #F0A49C; border-radius: 16px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.lgc-title { font-size: 15.5px; font-weight: 900; text-align: center; color: #8A241B; }
+.lgc-sub { font-size: 12.5px; font-weight: 700; color: #7A3A32; text-align: center; }
+.liar-final { background: #FFF8EC; border: 1.5px solid var(--line); border-radius: 14px; padding: 8px 10px; font-size: 13px; font-weight: 800; text-align: center; display: flex; flex-direction: column; gap: 4px; }
+
+/* ---------- 🔤 초성 퀴즈 ---------- */
+.cho-board { display: flex; flex-direction: column; gap: 8px; }
+.cho-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.cho-qno { background: #FFF4D9; border: 1.5px solid #F2D28B; color: #6B4A12; border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 900; }
+.cho-topic { background: #EAF6EC; border: 1.5px solid #A7D6B3; color: #1E6B3A; border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 800; }
+.cho-stage { background: linear-gradient(160deg, #FFFBEF, #FFF2D6); border: 2px solid #F5DFC8; border-radius: 18px; padding: 14px 8px; text-align: center; box-shadow: var(--shadow-sm); }
+.cho-chosung { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 2px; }
+.cho-letter { display: inline-grid; place-items: center; min-width: 44px; height: 54px; border-radius: 14px; background: #fff; border: 2px solid var(--line); font-size: 30px; font-weight: 900; color: var(--ink); box-shadow: 0 3px 0 #EAD7C2; padding: 0 6px; }
+.cho-letter.is-open { color: #C4492D; border-color: #F0B49C; background: #FFF4EC; }
+.cho-letter.hinted { background: #E3F4E6; border-color: #7CC491; color: #1E6B3A; }
+.cho-gap { color: var(--muted); font-weight: 900; font-size: 18px; }
+.cho-len { display: block; margin-top: 8px; font-size: 12.5px; font-weight: 800; color: var(--ink2); }
+.cho-hint-note { margin-top: 4px; font-size: 12px; font-weight: 800; color: #1E6B3A; }
+.cho-turn { text-align: center; font-size: 13px; font-weight: 800; color: var(--coral-d); min-height: 18px; }
+.cho-form { display: flex; gap: 6px; }
+.cho-input { flex: 1 1 auto; min-width: 0; height: 44px; border: 2px solid var(--line); border-radius: 12px; padding: 0 10px; font-size: 15px; font-weight: 800; background: #fff; color: var(--ink); }
+.cho-input:focus { outline: none; border-color: var(--coral); }
+.cho-btns { justify-content: center; }
+
+/* ---------- 🎨 그림 퀴즈 ---------- */
+.dq-board { display: flex; flex-direction: column; gap: 8px; }
+.dq-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dq-round { background: #EFEAFE; border: 1.5px solid #CDBFF5; color: #4B3A8A; border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 900; }
+.dq-drawer { font-size: 12.5px; font-weight: 800; color: var(--ink2); }
+.dq-hint { text-align: center; font-size: 13px; font-weight: 800; color: var(--ink); background: #FFF4D9; border: 1.5px solid #F2D28B; border-radius: 12px; padding: 5px 8px; }
+.dq-bot-hint { background: #EAF6EC; border-color: #A7D6B3; color: #1E6B3A; }
+.dq-cho { font-size: 15px; letter-spacing: 2px; color: #1E6B3A; }
+.dq-wordcard { text-align: center; background: linear-gradient(160deg, #FFF3D6, #FFE3A8); border: 2px solid #F2C26B; border-radius: 14px; padding: 6px 10px; font-size: 12.5px; font-weight: 800; color: #6B4A12; }
+.dq-wordcard .dq-word { font-size: 20px; font-weight: 900; color: #8A3A00; margin: 0 4px; }
+.dq-canvas-wrap { background: #FFFDF7; border: 2px solid var(--line); border-radius: 16px; overflow: hidden; box-shadow: var(--shadow-sm); }
+.dq-canvas { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; touch-action: none; }
+.dq-canvas.draw { cursor: crosshair; }
+.dq-tools { display: flex; flex-direction: column; gap: 6px; background: #FFF8EC; border: 1.5px solid var(--line); border-radius: 14px; padding: 6px; }
+.dq-colors { display: flex; justify-content: center; gap: 6px; }
+.dq-color { width: 38px; height: 38px; border-radius: 50%; border: 2px solid transparent; background: #fff; color: var(--dc); font-size: 25px; line-height: 1; cursor: pointer; display: grid; place-items: center; padding: 0; box-shadow: 0 2px 0 rgba(0, 0, 0, .08); }
+.dq-color.sel { border-color: var(--ink); box-shadow: 0 0 0 3px #FFD97D; }
+.dq-misc { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
+.dq-tool { border: 1.5px solid var(--line); background: #fff; color: var(--ink); border-radius: 999px; padding: 5px 10px; font-size: 12px; font-weight: 800; cursor: pointer; min-height: 34px; }
+.dq-tool.sel { background: linear-gradient(180deg, #FFC9A6, #FFA878); color: #5B3A20; border-color: transparent; }
+.dq-tool.danger { color: #C4492B; }
+.dq-done-row { margin-top: 2px; }
+.dq-guess-bar { display: flex; flex-direction: column; gap: 6px; }
+.cho-form .btn, .liar-form .btn { flex: 0 0 auto; white-space: nowrap; padding: 0 12px; }

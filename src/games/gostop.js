@@ -3,6 +3,7 @@
 // 우리 집 규칙: 뻑 보너스(각자 자기 첫 턴의 뻑만 첫뻑 · 2뻑·3뻑 승리), 대통령(4장 즉시 승리), 보너스 패 — 금액은 모두 옵션으로 조절
 import { shuffle, bindActs, esc, logHtml, fmt, fmtSigned } from '../core.js';
 import { MONTH_META, getHwatu, isBonusCard, hwatuSVG, hwatuBackSVG, goStopDeck } from '../hwatu.js';
+import { sortHandForDisplay, sortButtonHtml } from '../cardsort.js';
 
 // ---------- 우리 집 규칙 기본값 (엔진은 이 값이 없을 때만 쓴다) ----------
 export const GOSTOP_DEFAULTS = {
@@ -1375,7 +1376,8 @@ export default {
       </button>
     </div>` : (view.isSpectator ? `<div class="gs-player gs-spectator-box">👀 광팔기 · 관전 중 <small>${esc(nameOf(me))} 님은 이번 판을 구경해요 · 구경료 ${fmt(view.spectatorFee || 0)}코인 → 승자</small></div>` : '');
 
-    const hand = (view.myHand || []).map((c) => {
+    // fcr-v9: ⇄ 정리 — 내 화면에만 적용되는 표시용 정렬 (엔진의 손패 순서·카드 유효성은 그대로)
+    const hand = sortHandForDisplay('gostop', view.myHand || []).map((c) => {
       const dis = !myTurn ? 'disabled' : '';
       return `<button class="cardbtn ${myTurn ? 'playable' : 'dim'}" ${dis} data-act='${esc(JSON.stringify({ type: 'play', card: c }))}' aria-label="${esc(getHwatu(c).name)}">${hcard(c)}</button>`;
     }).join('');
@@ -1400,7 +1402,7 @@ export default {
         ${bar}
         ${mineBox}
         ${view.isSpectator ? '' : `<div class="myhand-wrap">
-          <div class="hand-label">내 손패 (${(view.myHand || []).length}장)</div>
+          <div class="hand-label">내 손패 (${(view.myHand || []).length}장) ${sortButtonHtml('gostop')}</div>
           <div class="hand-row gs-hand">${hand || '<div class="empty-note">손패가 없어요</div>'}</div>
         </div>`}
         <div class="gamelog">${logHtml(view.log)}</div>

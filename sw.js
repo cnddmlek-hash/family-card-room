@@ -1,15 +1,17 @@
 // 가족 카드방 서비스워커 — 오프라인에서도 한 기기 모드가 돌아가도록 앱 셸을 캐시합니다.
 // 네트워크 우선(최신 코드 유지) → 실패 시 캐시 사용.
-const VERSION = 'fcr-v8';
+const VERSION = 'fcr-v9';
 const ASSETS = [
   './', './index.html', './styles.css', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
-  './src/core.js', './src/ui.js', './src/audio.js', './src/hwatu.js', './src/cards.js', './src/qr.js', './src/wallet.js', './src/api.js', './src/server.js',
+  './src/core.js', './src/ui.js', './src/audio.js', './src/hwatu.js', './src/cards.js', './src/cardsort.js', './src/qr.js', './src/wallet.js', './src/api.js', './src/server.js',
   './src/betting.js', './src/net.js', './src/app.js',
   './src/games/index.js', './src/games/gostop.js', './src/games/seotda.js', './src/games/onecard.js',
   './src/games/oldmaid.js', './src/games/blackjack.js', './src/games/highlow.js', './src/games/holdem.js',
   './src/games/indianpoker.js', './src/games/memory.js',
   './src/games/hula.js', './src/games/sevenpoker.js', './src/games/omok.js', './src/games/ataxx.js',
+  // fcr-v9 신규 5종 — 지뢰찾기 배틀 · 사목 · 라이어 게임 · 초성 퀴즈 · 그림 퀴즈
+  './src/games/minesweeper.js', './src/games/connect4.js', './src/games/liar.js', './src/games/chosung.js', './src/games/drawquiz.js',
   // 전통 화투패 48장 + 보너스 쌍피 3장 (assets/hwatu)
   './assets/hwatu/b-0.svg', './assets/hwatu/b-1.svg', './assets/hwatu/b-2.svg', './assets/hwatu/m01-gwang.svg', './assets/hwatu/m01-pi1.svg',
   './assets/hwatu/m01-pi2.svg', './assets/hwatu/m01-tti.svg', './assets/hwatu/m02-pi1.svg', './assets/hwatu/m02-pi2.svg', './assets/hwatu/m02-tti.svg',

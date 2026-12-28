@@ -3,6 +3,7 @@
 // 손패 합 5점 이하이면 스톱(이기기), 손패가 비면(합 0) 훌라 ×2 배당!
 import { shuffle, bindActs, esc, logHtml, fmt, fmtSigned } from '../core.js';
 import { deck52, getCard, cardName, pCard, cardBackSVG, SUITS, RANK_LABEL } from '../cards.js';
+import { sortHandForDisplay, sortButtonHtml } from '../cardsort.js';
 
 export const HULA_STOP_MAX = 5;
 
@@ -369,7 +370,8 @@ export default {
         </div>`;
     }
 
-    const hand = (view.myHand || []).map((c) => {
+    // fcr-v9: ⇄ 정리 — 내 화면에만 적용되는 표시용 정렬 (선택 view.mySel은 원본 카드 id 기준 그대로)
+    const hand = sortHandForDisplay('hula', view.myHand || []).map((c) => {
       const isSel = view.mySel.includes(c);
       const dis = (!myTurn || view.phase !== 'action') ? 'disabled' : '';
       return `<button class="cardbtn hu-handcard ${isSel ? 'sel' : ''} ${myTurn && view.phase === 'action' ? 'playable' : 'dim'}" ${dis} data-act='${esc(JSON.stringify({ type: 'select', card: c }))}' aria-label="${esc(cardName(c))}">${pCard(c, { cls: 'sm' })}</button>`;
@@ -392,7 +394,7 @@ export default {
         <div class="hu-melds">${meldsHtml}</div>
         ${bar}
         <div class="myhand-wrap">
-          <div class="hand-label">내 손패 (${(view.myHand || []).length}장 · ${view.mySum ?? 0}점)</div>
+          <div class="hand-label">내 손패 (${(view.myHand || []).length}장 · ${view.mySum ?? 0}점) ${sortButtonHtml('hula')}</div>
           <div class="hand-row hu-hand">${hand || '<div class="empty-note">손패가 없어요</div>'}</div>
         </div>
         <div class="gamelog">${logHtml(view.log)}</div>

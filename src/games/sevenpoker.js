@@ -2,6 +2,7 @@
 // 3장 히든 + 4구 오픈 → 5구 오픈 → 6구 오픈 → 7구 히든, 4번의 베팅 라운드 후 7장 중 최고 5장(홀덤 eval7 재사용)으로 승부!
 import { shuffle, bindActs, esc, logHtml } from '../core.js';
 import { deck52, getCard, cardName, pCard, cardBackSVG, RANK_LABEL } from '../cards.js';
+import { sortHandForDisplay, sortButtonHtml } from '../cardsort.js';
 import { evaluate7, compareEval } from './holdem.js';
 import { startRound, postBet, actBet, toCall, potOf, activeIds, canAct, nextActorFrom, buildPots, betControlsHtml } from '../betting.js';
 
@@ -297,7 +298,14 @@ export default {
       const r = sdRow(p.id);
       let cardsHtml = '';
       if (r) cardsHtml = r.cards.map((c) => pCard(c, { cls: 'xs' })).join('');
-      else if (isMe && view.myCards) cardsHtml = view.myCards.map((c, i) => pCard(c, { cls: 'xs ' + (isOpenCard(i) ? 'sp-open' : 'sp-down') })).join('');
+      else if (isMe && view.myCards) {
+        // fcr-v9: ⇄ 정리 — 내 카드만 표시용으로 정렬하고, 공개(4·5·6구)/히든 표시는 카드 원래 자리에 그대로 따라간다
+        const sorted = sortHandForDisplay('sevenpoker', view.myCards);
+        cardsHtml = sorted.map((c) => {
+          const oi = view.myCards.indexOf(c);
+          return pCard(c, { cls: 'xs ' + (isOpenCard(oi) ? 'sp-open' : 'sp-down') });
+        }).join('');
+      }
       else {
         cardsHtml = (view.rowsUp[p.id] || []).map((c) => pCard(c, { cls: 'xs' })).join('')
           + Array.from({ length: view.rowsDown[p.id] || 0 }, () => `<span class="pcard xs slot">${cardBackSVG()}</span>`).join('');
@@ -326,6 +334,7 @@ export default {
       <div class="game-board sp-board felt">
         <div class="pchips">${chips}</div>
         <div class="pot-box"><div class="pot-label">팟</div><div class="pot-amt">🪙 ${view.pot.toLocaleString()}</div><div class="pot-sub">${esc(view.street || '')} · 이번 베팅 ${view.bet.cur.toLocaleString()} · 선: ${esc(nameOf(view.starterId))}${view.starterFromWinner ? ' (전 판 승자)' : ''}</div></div>
+        ${me && view.myCards ? `<div class="hand-label sp-sort-label">내 카드 정렬 ${sortButtonHtml('sevenpoker')}</div>` : ''}
         <div class="sp-rows">${playerRows}</div>
         ${bar}
         <div class="gamelog">${logHtml(view.log)}</div>

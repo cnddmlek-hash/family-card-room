@@ -14,6 +14,12 @@ import { HWATU, BONUS_CARDS, BONUS_IDS, goStopDeck, fullDeck48, fullDeck51, seot
 import { deck52, deck54, getCard, cardSVG, SUITS, RANK_LABEL } from '../src/cards.js';
 import { isPlayable, requiredSuit, attackVal, syncOneCard } from '../src/games/onecard.js';
 import { isOpenCard } from '../src/games/sevenpoker.js';
+import { msPlaceMines, msCountAdj, msNeighbors, msOpenCascade, MS_SIZES } from '../src/games/minesweeper.js';
+import { c4DropRow, c4WinLine, c4LegalCols, C4_ROWS, C4_COLS } from '../src/games/connect4.js';
+import { LIAR_WORDS, LIAR_TOPICS, LIAR_HINTS, liarTally, normLiarText, liarWordCount } from '../src/games/liar.js';
+import { CHOSUNG_WORDS, CHOSUNG_TOPICS, chosungOf, normChosungAnswer, isCorrectChosung, chosungWordCount } from '../src/games/chosung.js';
+import { DRAW_WORDS, DRAW_COLORS, DRAW_WIDTHS, normDrawAnswer, isCorrectDraw, DRAW_LIMITS } from '../src/games/drawquiz.js';
+import { sortHandForDisplay, sortStandardCards, sortHwatuCards, cycleSortMode, setSortMode, SORT_MODES } from '../src/cardsort.js';
 
 const results = [];
 let failed = 0;
@@ -2345,6 +2351,457 @@ for (const game of GAMES) {
     check('은행장: 자기 계정 잔액 수정 가능 (77,777코인) · 내역에 bank_adjust 기록',
       wallet.balanceOf(id0) === 77777 && wallet.txList(id0)[0].type === 'bank_adjust' && wallet.txList(id0)[0].delta === 77777 - before.balance);
     wallet.resetAll();
+  }
+}
+
+
+// ---------- 22. fcr-v9: 신규 게임 5종(지뢰찾기 배틀·사목·라이어 게임·초성 퀴즈·그림 퀴즈) + ⇄ 카드 정리 + 카테고리 ----------
+{
+  // ---- 22-1. 카탈로그 18게임 · 카테고리 ----
+  eq('fcr-v9: 로비 게임 카탈로그 총 18게임', GAMES.length, 18);
+  const newIds = ['minesweeper', 'connect4', 'liar', 'chosung', 'drawquiz'];
+  check('fcr-v9: 신규 5종(지뢰찾기·사목·라이어·초성·그림 퀴즈) 등록 + NEW 배지',
+    newIds.every((id) => GAME_BY_ID[id] && GAME_BY_ID[id].badge === 'NEW'), newIds.map((id) => [id, !!(GAME_BY_ID[id])]));
+  const catCounts = {};
+  for (const g of GAMES) catCounts[g.cat] = (catCounts[g.cat] || 0) + 1;
+  check('fcr-v9: 전 게임 카테고리 지정 (화투 2 · 트럼프 8 · 보드·퍼즐 5 · 파티·퀴즈 3)',
+    catCounts['화투'] === 2 && catCounts['트럼프'] === 8 && catCounts['보드·퍼즐'] === 5 && catCounts['파티·퀴즈'] === 3, catCounts);
+  check('fcr-v9: 신규 5종 인원/특성 (지뢰 1~4 · 사목 2 · 라이어 3~20 · 초성 1~20 · 그림 2~20)',
+    GAME_BY_ID.minesweeper.minPlayers === 1 && GAME_BY_ID.minesweeper.maxPlayers === 4 &&
+    GAME_BY_ID.connect4.minPlayers === 2 && GAME_BY_ID.connect4.maxPlayers === 2 &&
+    GAME_BY_ID.liar.minPlayers === 3 && GAME_BY_ID.liar.maxPlayers === 20 &&
+    GAME_BY_ID.chosung.minPlayers === 1 && GAME_BY_ID.chosung.maxPlayers === 20 &&
+    GAME_BY_ID.drawquiz.minPlayers === 2 && GAME_BY_ID.drawquiz.maxPlayers === 20);
+
+  // ---- 22-2. ⇄ 카드 정리 (표시용 정렬 · 엔진 불변) ----
+  const hwSrc = ['3-0', '1-2', '12-0', '1-0'];
+  const hwCopy = hwSrc.slice();
+  eq('카드 정리: 고스톱 기본(딜링 순)은 순서 그대로', sortHwatuCards(hwSrc, 'deal').join(','), hwSrc.join(','));
+  eq('카드 정리: 고스톱 월순(1~12)', sortHwatuCards(hwSrc, 'month').join(','), '1-0,1-2,3-0,12-0');
+  eq('카드 정리: 고스톱 광·열·띠·피 순', sortHwatuCards(hwSrc, 'kind').join(','), '1-0,3-0,12-0,1-2');
+  check('카드 정리: 원본 배열 불변(복사 정렬)', hwSrc.join(',') === hwCopy.join(','));
+  const stdSrc = ['2H', 'AS', 'KC', '10S', 'BJ', '7D'];
+  eq('카드 정리: 표준 카드 무늬순(♠♥♦♣ · 무늬 안 A~K · 조커 뒤)', sortStandardCards(stdSrc, 'suit').join(','), 'AS,10S,2H,7D,KC,BJ');
+  eq('카드 정리: 표준 카드 숫자순(A~K · 숫자 안 ♠♥♦♣)', sortStandardCards(stdSrc, 'num').join(','), 'AS,2H,7D,10S,KC,BJ');
+  check('카드 정리: 대상 5게임 모드 수 (고스톱 3 · 원카드·도둑잡기·훌라·세븐포커 각 2)',
+    SORT_MODES.gostop.length === 3 && ['onecard', 'oldmaid', 'hula', 'sevenpoker'].every((g) => SORT_MODES[g] && SORT_MODES[g].length === 2));
+  setSortMode('gostop', 'deal'); setSortMode('onecard', 'suit');
+  eq('카드 정리: 고스톱 토글 deal→month', cycleSortMode('gostop'), 'month');
+  eq('카드 정리: 고스톱 토글 month→kind', cycleSortMode('gostop'), 'kind');
+  eq('카드 정리: 고스톱 토글 kind→deal', cycleSortMode('gostop'), 'deal');
+  eq('카드 정리: 원카드 토글 suit→num', cycleSortMode('onecard'), 'num');
+  eq('카드 정리: 원카드 토글 num→suit', cycleSortMode('onecard'), 'suit');
+  {
+    const oc = GAME_BY_ID.onecard;
+    const pl = makePlayers(2);
+    const st = oc.create(pl, {});
+    st.phase = 'play'; st.discard = ['5S']; st.suitOverride = null; st.pendingAttack = 0; st.dir = 1; st.curIdx = 0; st.nextIdx = 1;
+    st.hands.p1 = ['2H', 'AS', '9S']; st.oneCardSafe = { p1: false, p2: false };
+    const v1 = oc.view(st, 'p1');
+    const disp = sortHandForDisplay('onecard', v1.myHand, 'suit');
+    const v2 = oc.view(st, 'p1');
+    check('카드 정리: 정렬해도 엔진 손패 순서·playable 판정은 그대로 (표시용 복사만)',
+      disp.join(',') === 'AS,9S,2H' && st.hands.p1.join(',') === '2H,AS,9S' && v1.playable.join(',') === v2.playable.join(',') && v2.playable.includes('9S'));
+    setSortMode('onecard', 'suit');
+  }
+
+  // ---- 22-3. 💣 지뢰찾기 배틀 ----
+  {
+    const ms = GAME_BY_ID.minesweeper;
+    check('지뢰찾기: 판 크기 3단 (쉬움 6×6/5 · 보통 7×7/8 · 어려움 9×9/14)',
+      MS_SIZES.easy.rows === 6 && MS_SIZES.easy.mines === 5 && MS_SIZES.normal.rows === 7 && MS_SIZES.normal.cols === 7 && MS_SIZES.normal.mines === 8 && MS_SIZES.hard.rows === 9 && MS_SIZES.hard.mines === 14);
+    eq('지뢰찾기: 이웃 칸 수 (모서리 3 · 변 5 · 가운데 8)', [msNeighbors(0, 7, 7).length, msNeighbors(3, 7, 7).length, msNeighbors(24, 7, 7).length].join(','), '3,5,8');
+    let safeBad = 0, countBad = 0;
+    for (let t = 0; t < 40; t++) {
+      const rows = 7, cols = 7, safe = (t * 5) % 49;
+      const m = msPlaceMines(rows, cols, 8, safe);
+      if (m[safe]) safeBad++;
+      if (m.filter(Boolean).length !== 8) countBad++;
+    }
+    check('지뢰찾기: 첫 클릭 칸은 절대 안전 (40회 모두 첫 클릭 칸 지뢰 0 · 지뢰 수 8 유지)', safeBad === 0 && countBad === 0, { safeBad, countBad });
+    {
+      const rows = 5, cols = 5, m = Array(25).fill(false);
+      m[0] = true; m[24] = true; m[12] = true; // (0,0) (4,4) (2,2)
+      const adj = msCountAdj(m, rows, cols);
+      check('지뢰찾기: 주변 지뢰 수(adj) 계산 — (0,1)=1 · (2,3)=1 · (1,1)=2 · 지뢰 칸=0',
+        adj[1] === 1 && adj[13] === 1 && adj[6] === 2 && adj[12] === 0 && adj[0] === 0);
+    }
+    {
+      const st = { rows: 5, cols: 5, revealed: Array(25).fill(false), mines: Array(25).fill(false), adj: Array(25).fill(0) };
+      st.mines[0] = true; st.mines[4] = true;
+      st.adj = msCountAdj(st.mines, 5, 5);
+      const opened = msOpenCascade(st, 24);
+      check('지뢰찾기: 빈칸 클릭 시 연쇄 오픈 (지뢰 2개 제외 23칸 모두 열림 · 지뢰는 안 열림)',
+        opened.length === 23 && st.revealed.filter(Boolean).length === 23 && !st.revealed[0] && !st.revealed[4], { n: opened.length });
+    }
+    {
+      const pl = makePlayers(2);
+      const st = ms.create(pl, { size: 'easy' });
+      eq('지뢰찾기: 기본 판 6×6 · 지뢰 5 · 선 p1', [st.rows, st.cols, st.mineCount, ms.actorId(st)].join(','), '6,6,5,p1');
+      // 첫 클릭 안전·점수 흐름을 결정적으로 보기 위해 지뢰를 (1 · 12 · 23 · 30 · 35)에 미리 놓아 둔다 (칸 0은 숫자 1 → +1점)
+      st.mines = Array(36).fill(false); [1, 12, 23, 30, 35].forEach((i) => { st.mines[i] = true; });
+      st.adj = msCountAdj(st.mines, 6, 6); st.minesPlaced = true;
+      let r = ms.action(st, 'p1', { type: 'flagmode' });
+      check('지뢰찾기: 깃발 모드 토글(내 화면) + 깃발 꽂기(차례 유지) · 남은 지뢰 수 표시',
+        r.ok && st.flagMode.p1 === true && ms.actorId(st) === 'p1' && ms.action(st, 'p1', { type: 'flag', i: 35 }).ok && st.flags[35] === true && ms.actorId(st) === 'p1' && ms.view(st, 'p1').flagsLeft === 4);
+      const bad = ms.action(st, 'p2', { type: 'reveal', i: 2 });
+      check('지뢰찾기: 내 차례가 아니면 열기 거부', bad.ok === false && /차례/.test(bad.error || ''));
+      r = ms.action(st, 'p1', { type: 'reveal', i: 0 });
+      const v = ms.view(st, 'p1');
+      check('지뢰찾기: 안전 칸 열기 +1점 · 차례 p2 · 열린 칸 숫자 표시',
+        r.ok && !st.mines[0] && v.cells[0].r === true && v.cells[0].adj === 1 && st.scores.p1 === 1 && ms.actorId(st) === 'p2', { score: st.scores.p1 });
+      const hiddenLeak = v.cells.some((c) => !c.r && (c.mine || c.boom));
+      check('지뢰찾기: view에 안 열린 칸의 지뢰 정보 없음 (mine/boom 숨김 · mines 필드 없음)',
+        !hiddenLeak && !('mines' in v) && !JSON.stringify(v).includes('"mines"'));
+      // 빈칸 연쇄 오픈 보너스 (+3점): p2가 빈칸이 있는 다른 판에서 확인
+      const st2 = ms.create(pl, { size: 'normal' });
+      st2.mines = Array(49).fill(false); [10, 20, 30, 40, 5, 15, 25, 35].forEach((i) => { st2.mines[i] = true; });
+      st2.adj = msCountAdj(st2.mines, 7, 7); st2.minesPlaced = true;
+      const blankIdx = st2.adj.findIndex((a, i) => a === 0 && !st2.mines[i]);
+      if (blankIdx >= 0) {
+        const rr = ms.action(st2, 'p1', { type: 'reveal', i: blankIdx });
+        check('지뢰찾기: 빈칸 클릭 → 연쇄 오픈 +2점 보너스 (총 +3점)',
+          rr.ok && st2.scores.p1 === 3 && st2.revealed[blankIdx] === true, { sc: st2.scores.p1, blankIdx });
+      }
+      // 지뢰 밟기 → -2점 · 탈락 → 남은 사람 1명이라 종료
+      const mineIdx = 1;
+      const beforeScore = st.scores.p2 || 0;
+      r = ms.action(st, 'p2', { type: 'reveal', i: mineIdx });
+      check('지뢰찾기: 지뢰를 밟으면 -2점(0 미만 없음) · 탈락 💥 · 남은 사람 1명이면 게임 종료',
+        r.ok && st.alive.p2 === false && st.scores.p2 === Math.max(0, beforeScore - 2) && st.revealed[mineIdx] === true && st.phase === 'done' && !!st.result && st.result.winners.length >= 1,
+        { ph: st.phase, sc: st.scores, alive: st.alive });
+      check('지뢰찾기: 우승 보너스 +3,000코인(result.deltas) · 로그에 펑!',
+        st.result.deltas.p1 === 3000 && st.result.deltas.p2 === 0 && st.log.some((l) => /펑!|지뢰를 밟/.test(l.t)));
+    }
+    {
+      const solo = ms.create([makePlayers(1)[0]], { size: 'normal' });
+      eq('지뢰찾기: 혼자 솔로 가능 (1인 create)', [solo.ids.length, ms.actorId(solo)].join(','), '1,p1');
+      let sim = ms.create(makePlayers(3), { size: 'normal' });
+      let steps = 0, botErr = null;
+      while (sim.phase !== 'done' && steps < 400) {
+        const actor = ms.actorId(sim);
+        const a = ms.bot(sim);
+        const rr = a ? ms.action(sim, actor, a) : { ok: false, error: 'no bot action' };
+        if (!rr || rr.ok === false) { botErr = { step: steps, a, rr }; break; }
+        steps++;
+      }
+      check('지뢰찾기: 봇 3명 자동 대전이 끝까지 진행 (오류 0 · 한 판 종료 · 결과/델타 존재)',
+        !botErr && sim.phase === 'done' && !!sim.result && sim.ids.every((id) => id in sim.result.deltas), { steps, botErr, ph: sim.phase });
+    }
+  }
+
+  // ---- 22-4. 🔴 사목 (Connect 4) ----
+  {
+    const c4 = GAME_BY_ID.connect4;
+    const empty = Array(42).fill(null);
+    eq('사목: 7열×6행 · 빈 판에 col 0 → 맨 아래 행(5)', [C4_ROWS, C4_COLS, c4DropRow(empty, 0)].join(','), '6,7,5');
+    const b2 = empty.slice(); b2[5 * 7 + 0] = 'p1';
+    eq('사목: 돌이 하나 쌓이면 같은 열은 다음 칸(행 4)으로', c4DropRow(b2, 0), 4);
+    const bFull = empty.slice(); for (let r = 0; r < 6; r++) bFull[r * 7 + 2] = 'p1';
+    eq('사목: 가득 찬 열은 -1', c4DropRow(bFull, 2), -1);
+    const mk = (cells, pid = 'p1') => { const b = Array(42).fill(null); for (const [r, c] of cells) b[r * 7 + c] = pid; return b; };
+    check('사목: 가로 4개 승리', (c4WinLine(mk([[5, 0], [5, 1], [5, 2], [5, 3]]), 5, 3, 'p1') || []).length === 4);
+    check('사목: 세로 4개 승리', (c4WinLine(mk([[3, 4], [4, 4], [5, 4], [2, 4]]), 5, 4, 'p1') || []).length === 4);
+    check('사목: 대각선 ↘ 4개 승리', (c4WinLine(mk([[2, 1], [3, 2], [4, 3], [5, 4]]), 5, 4, 'p1') || []).length === 4);
+    check('사목: 대각선 ↙ 4개 승리', (c4WinLine(mk([[2, 5], [3, 4], [4, 3], [5, 2]]), 3, 4, 'p1') || []).length === 4);
+    check('사목: 3개만 있으면 승리 아님', c4WinLine(mk([[5, 0], [5, 1], [5, 2]]), 5, 2, 'p1') === null);
+    const mixed = mk([[5, 0], [5, 1], [5, 2]]); mixed[5 * 7 + 3] = 'p2';
+    check('사목: 상대 돌이 끼면 승리 아님', c4WinLine(mixed, 5, 2, 'p1') === null);
+    {
+      const st = c4.create(makePlayers(2), {});
+      eq('사목: 선 p1 시작', c4.actorId(st), 'p1');
+      const seq = [0, 0, 1, 1, 2, 2, 3];
+      let okAll = true, err = null;
+      for (let i = 0; i < seq.length; i++) {
+        const who = i % 2 === 0 ? 'p1' : 'p2';
+        const rr = c4.action(st, who, { type: 'drop', col: seq[i] });
+        if (!rr.ok) { okAll = false; err = { i, rr }; break; }
+      }
+      check('사목: 번갈아 7수 → p1 가로 4개 연결 승리 · 승리 4칸 winLine · 우승 보너스 +3,000',
+        okAll && st.phase === 'done' && st.winner === 'p1' && (st.winLine || []).length === 4 && st.result.winners[0] === 'p1' && st.result.deltas.p1 === 3000 && st.result.deltas.p2 === 0,
+        { err, ph: st.phase, wl: st.winLine });
+    }
+    {
+      const st = c4.create(makePlayers(2), { startSeat: 1 });
+      check('사목: 리매치 승자 선(startSeat=1) → p2부터 시작 · 차례 아닌 사람 거부',
+        c4.actorId(st) === 'p2' && c4.action(st, 'p1', { type: 'drop', col: 3 }).ok === false);
+      const full = c4.create(makePlayers(2), {});
+      const b = full.board.slice(); const pat = ['baabbab', 'aabbaaa', 'abbabaa', 'aababbb', 'baabbba', 'bbabaab'];
+      for (let r = 0; r < 6; r++) for (let c = 0; c < 7; c++) b[r * 7 + c] = (r === 0 && c === 0) ? null : (pat[r][c] === 'a' ? 'p1' : 'p2');
+      full.board = b; full.moves = 41; full.cur = 1;
+      const rr = c4.action(full, 'p2', { type: 'drop', col: 0 });
+      check('사목: 42칸 가득 차고 4개 없음 → 무승부 처리 (deltas 0 · winners 비움)',
+        rr.ok && full.phase === 'done' && full.result.winners.length === 0 && full.result.deltas.p1 === 0 && full.result.deltas.p2 === 0 && /무승부/.test(full.result.title),
+        { rr, ph: full.phase, res: full.result });
+    }
+    {
+      const st = c4.create(makePlayers(2), {});
+      st.board = Array(42).fill(null); st.board[5 * 7 + 0] = 'p1'; st.board[5 * 7 + 1] = 'p1'; st.board[5 * 7 + 2] = 'p1';
+      st.board[4 * 7 + 0] = 'p2'; st.board[4 * 7 + 3] = 'p2'; st.cur = 0;
+      const winMove = c4.bot(st);
+      check('사목 봇: 바로 이기는 열(3) 선택', winMove && winMove.type === 'drop' && winMove.col === 3, winMove);
+      const st2 = c4.create(makePlayers(2), {});
+      st2.board = Array(42).fill(null); st2.board[5 * 7 + 0] = 'p2'; st2.board[5 * 7 + 1] = 'p2'; st2.board[5 * 7 + 2] = 'p2';
+      st2.board[4 * 7 + 0] = 'p1'; st2.cur = 0;
+      const blockMove = c4.bot(st2);
+      check('사목 봇: 상대 3 연결을 막는 수(열 3) 선택', blockMove && blockMove.col === 3, blockMove);
+      let sim = c4.create(makePlayers(2), {});
+      let steps = 0, botErr = null;
+      while (sim.phase !== 'done' && steps < 60) {
+        const a = c4.bot(sim);
+        const rr = a ? c4.action(sim, c4.actorId(sim), a) : { ok: false, error: 'no bot action' };
+        if (!rr || rr.ok === false) { botErr = { steps, a, rr }; break; }
+        steps++;
+      }
+      check('사목 봇 대전: 정상 종료 (오류 0 · 승리/무승부 결과)', !botErr && sim.phase === 'done' && !!sim.result, { steps, botErr });
+    }
+  }
+
+  // ---- 22-5. 🕵️ 라이어 게임 ----
+  {
+    const liar = GAME_BY_ID.liar;
+    check('라이어: 주제 6종(음식·동물·직업·장소·사물·스포츠) 각 20단어 이상 = 총 120단어 이상',
+      LIAR_TOPICS.length === 6 && ['음식', '동물', '직업', '장소', '사물', '스포츠'].every((t) => t in LIAR_WORDS && LIAR_WORDS[t].length >= 20) && liarWordCount() >= 120,
+      { n: liarWordCount(), lens: LIAR_TOPICS.map((t) => LIAR_WORDS[t].length) });
+    check('라이어: 봇 힌트 풀 — 주제마다 10개 이상', LIAR_TOPICS.every((t) => (LIAR_HINTS[t] || []).length >= 10));
+    eq('라이어: 정답 비교 정규화 (공백·부호 무시)', normLiarText(' 사과!! '), '사과');
+    const tally1 = liarTally({ p1: 'p3', p2: 'p3', p3: 'p1' }, ['p1', 'p2', 'p3'], 'p3');
+    const tally2 = liarTally({ p1: 'p2', p2: 'p1', p3: 'p1' }, ['p1', 'p2', 'p3'], 'p3');
+    const tally3 = liarTally({ p1: 'p2', p2: 'p3', p3: 'p2' }, ['p1', 'p2', 'p3'], 'p3');
+    const tally4 = liarTally({ p1: 'p3', p2: 'p3', p3: 'p1', p4: 'p1' }, ['p1', 'p2', 'p3', 'p4'], 'p3');
+    check('라이어: 투표 집계 — 라이어 최다 득표=지목 · 다른 사람 지목=도망 · 동점이면 도망(라이어 승)',
+      tally1.caught === true && tally1.counts.p3 === 2 && tally2.caught === false && tally2.top.join(',') === 'p1' && tally3.caught === false && tally4.caught === false && tally4.top.length === 2,
+      { tally1, tally2, tally4 });
+
+    // 한 판 전체 흐름 (3인): 역할 확인 → 힌트 → 투표 → 라이어 지목 → 역전 실패 → 시민 승리 + 정보 비노출 검증
+    {
+      const pl = makePlayers(3);
+      const st = liar.create(pl, { topic: '음식' });
+      const liarId = st.liarId;
+      const citizens = st.ids.filter((id) => id !== liarId);
+      const word = st.word;
+      check('라이어: 3인 create — 라이어 1명 · 주제 고정(음식) · 제시어는 사전 단어 · phase role',
+        st.phase === 'role' && st.topicName === '음식' && LIAR_WORDS['음식'].includes(word) && st.order.length === 3);
+      const vL = liar.view(st, liarId), vC = liar.view(st, citizens[0]);
+      check('라이어: 역할 확인 — 라이어 화면엔 제시어 없음(myWord null · myIsLiar true · liarId 없음)',
+        vL.myIsLiar === true && vL.myWord === null && vL.liarId === null && !JSON.stringify(vL).includes(word));
+      check('라이어: 역할 확인 — 시민 화면엔 제시어가 보이고 라이어가 누구인지 없음(liarId null)',
+        vC.myIsLiar === false && vC.myWord === word && vC.liarId === null);
+      const first = liar.actorId(st);
+      const notFirst = st.ids.find((id) => id !== first);
+      check('라이어: 역할 확인은 자기 차례에만 (차례 아닌 사람 confirm 거부)',
+        liar.action(st, notFirst, { type: 'confirm' }).ok === false && liar.action(st, first, { type: 'confirm' }).ok === true);
+      let guard = 0;
+      while (st.phase === 'role' && guard++ < 10) liar.action(st, liar.actorId(st), { type: 'confirm' });
+      eq('라이어: 역할 확인 완료 → 힌트 단계', st.phase, 'hint');
+      const hintTexts = ['배고플 때 생각나요', '냠냠 먹는 거예요', '맛있는 거!'];
+      guard = 0;
+      while (st.phase === 'hint' && guard++ < 10) liar.action(st, liar.actorId(st), { type: 'hint', text: hintTexts[(guard - 1) % hintTexts.length] });
+      const vH = liar.view(st, liarId);
+      check('라이어: 힌트 한 줄씩 입력 → 투표 단계 · 힌트 3개 모두에게 공개 · 라이어 화면에 제시어 여전히 없음',
+        st.phase === 'vote' && st.hints.length === 3 && vH.hints.length === 3 && vH.myWord === null && !JSON.stringify(vH).includes(word),
+        { ph: st.phase, hints: st.hints });
+      guard = 0;
+      while (st.phase === 'vote' && guard++ < 10) {
+        const a = liar.actorId(st);
+        const target = a === liarId ? citizens[0] : liarId;
+        const rr = liar.action(st, a, { type: 'vote', target });
+        if (!rr.ok) break;
+      }
+      check('라이어: 라이어 최다 득표 → 지목 성공 → 라이어 역전 기회(liarGuess) 단계 · 모두에게 liarId 공개',
+        st.phase === 'liarGuess' && liar.actorId(st) === liarId && liar.view(st, citizens[0]).liarId === liarId && liar.view(st, citizens[0]).voteCounts[liarId] === 2);
+      const vGuessL = liar.view(st, liarId);
+      check('라이어: 지목된 라이어 화면에도 제시어는 여전히 숨김(myWord null · view JSON에 단어 없음 · revealWord null)',
+        vGuessL.myWord === null && !JSON.stringify(vGuessL).includes(word) && vGuessL.revealWord === null);
+      const rr = liar.action(st, liarId, { type: 'guess', text: '없는단어' });
+      check('라이어: 라이어 추측 실패 → 시민 승리 · 시민 각 +1,500코인 · 결과에 제시어·라이어 공개',
+        rr.ok && st.phase === 'done' && st.result.customTitle === true && /시민 승리/.test(st.result.title) &&
+        citizens.every((id) => st.result.winners.includes(id) && st.result.deltas[id] === 1500) && st.result.deltas[liarId] === 0 &&
+        st.result.lines.some((l) => l.includes(word)) && liar.view(st, citizens[0]).revealWord === word,
+        st.result);
+    }
+    {
+      const pl = makePlayers(3);
+      const st = liar.create(pl, { topic: '동물' });
+      while (st.phase === 'role') liar.action(st, liar.actorId(st), { type: 'confirm' });
+      while (st.phase === 'hint') liar.action(st, liar.actorId(st), { type: 'hint', text: '귀엽기도 해요' });
+      while (st.phase === 'vote') {
+        const a = liar.actorId(st);
+        liar.action(st, a, { type: 'vote', target: a === st.liarId ? st.ids.find((id) => id !== st.liarId) : st.liarId });
+      }
+      const rr = liar.action(st, st.liarId, { type: 'guess', text: ` ${st.word}!! ` });
+      check('라이어: 지목돼도 제시어를 맞히면 역전 승리 (공백·부호 무시) · 라이어 +4,000코인 · 시민 0',
+        rr.ok && st.phase === 'done' && /라이어 승리/.test(st.result.title) && st.result.winners.length === 1 && st.result.winners[0] === st.liarId &&
+        st.result.deltas[st.liarId] === 4000 && st.result.deltas[st.ids.find((id) => id !== st.liarId)] === 0, st.result);
+    }
+    {
+      const pl = makePlayers(4);
+      const st = liar.create(pl, { topic: '장소' });
+      while (st.phase === 'role') liar.action(st, liar.actorId(st), { type: 'confirm' });
+      while (st.phase === 'hint') liar.action(st, liar.actorId(st), { type: 'hint', text: '가고 싶은 곳이에요' });
+      const others = st.ids.filter((id) => id !== st.liarId);
+      let k = 0;
+      while (st.phase === 'vote') {
+        const a = liar.actorId(st);
+        const target = a === st.liarId ? others[0] : (k++ % 2 === 0 ? others[0] : others[1]);
+        liar.action(st, a, { type: 'vote', target });
+      }
+      check('라이어: 투표에서 지목되지 않으면(도망) 라이어 승리 +4,000코인',
+        st.phase === 'done' && st.result.winners[0] === st.liarId && st.result.deltas[st.liarId] === 4000 && /라이어 승리/.test(st.result.title), st.result);
+    }
+    {
+      const sim = liar.create(makePlayers(4), { topic: '스포츠' });
+      let steps = 0, err = null;
+      const word = sim.word, liarId = sim.liarId, ids = sim.ids;
+      while (sim.phase !== 'done' && steps < 200) {
+        const vL = liar.view(sim, liarId);
+        if (vL.myWord !== null || JSON.stringify(vL).includes(word)) { err = { leak: true, ph: sim.phase }; break; }
+        if (['role', 'hint', 'vote'].includes(sim.phase) && liar.view(sim, ids.find((id) => id !== liarId)).liarId !== null) { err = { citizenLeak: true, ph: sim.phase }; break; }
+        const a = liar.actorId(sim);
+        const act = liar.bot(sim);
+        const rr = act ? liar.action(sim, a, act) : { ok: false, error: 'no bot action' };
+        if (!rr || rr.ok === false) { err = { step: steps, act, rr }; break; }
+        steps++;
+      }
+      check('라이어 봇 4인 자동 진행: 끝까지 오류 0 · 전 단계 정보 비노출(라이어 화면에 제시어 0 · 시민 화면에 liarId 0)',
+        !err && sim.phase === 'done' && !!sim.result, { steps, err, ph: sim.phase });
+    }
+  }
+
+  // ---- 22-6. 🔤 초성 퀴즈 ----
+  {
+    const cho = GAME_BY_ID.chosung;
+    eq('초성: 한글 초성 추출 (사과→ㅅㄱ · 아이스크림→ㅇㅇㅅㅋㄹ · 까치→ㄲㅊ)',
+      [chosungOf('사과'), chosungOf('아이스크림'), chosungOf('까치')].join('|'), 'ㅅㄱ|ㅇㅇㅅㅋㄹ|ㄲㅊ');
+    check('초성: 사전 132단어 · 주제 6종 각 20단어 이상 · 중복 없음',
+      chosungWordCount() >= 120 && CHOSUNG_TOPICS.length === 6 && CHOSUNG_TOPICS.every((t) => CHOSUNG_WORDS[t].length >= 20) &&
+      new Set(CHOSUNG_TOPICS.flatMap((t) => CHOSUNG_WORDS[t])).size === chosungWordCount(), { n: chosungWordCount() });
+    check('초성: 정답 판정 (공백·부호 무시 · 다른 단어 거부)',
+      isCorrectChosung('사과', ' 사과! ') === true && isCorrectChosung('사과', '사과의') === false && normChosungAnswer(' 사과 ') === '사과');
+
+    const pl = makePlayers(2);
+    const st = cho.create(pl, { rounds: '5', topic: '동물' });
+    eq('초성: 라운드 5판 · 주제 동물 · 선 p1 · 0번 문제', [st.totalRounds, st.topic, cho.actorId(st), st.round].join(','), '5,동물,p1,0');
+    const v0 = cho.view(st, 'p1');
+    check('초성: 현재 문제 정답 단어는 view에 노출되지 않음(초성·글자수만) · canAct',
+      !JSON.stringify(v0).includes(st.word) && v0.word === undefined && v0.chosung === chosungOf(st.word) && v0.wordLen === [...st.word].length && v0.canAct === true && v0.display === chosungOf(st.word),
+      { ch: st.chosung, w: st.word, len: v0.wordLen });
+    const hr = cho.action(st, 'p1', { type: 'hint' });
+    const vHint = cho.view(st, 'p2');
+    check('초성: 💡 힌트 → 첫 글자 공개(display = 첫 글자 + 나머지 초성) · 문제당 1회만',
+      hr.ok && st.hintUsed === true && vHint.display === [...st.word][0] + chosungOf(st.word).slice(1) && vHint.hintUsed === true && cho.action(st, 'p1', { type: 'hint' }).ok === false,
+      { display: vHint.display, word: st.word });
+    const wrong = '없는단어';
+    const wr = cho.action(st, 'p1', { type: 'answer', text: wrong });
+    check('초성: 오답이면 땡! · 그 문제에서 시도 완료(tried) → 다음 사람(p2) 차례',
+      wr.ok && st.tried.p1 === true && cho.actorId(st) === 'p2' && st.scores.p1 === 0, { actor: cho.actorId(st) });
+    const q0word = st.word;
+    const pr = cho.action(st, 'p2', { type: 'pass' });
+    check('초성: 모두 틀리거나 패스하면 정답 공개 후 다음 문제(2/5) · 차례 넘김',
+      pr.ok && st.round === 1 && st.phase === 'play' && st.log.some((l) => l.t.includes(`정답은 '${q0word}'`)) && !st.tried.p1 && cho.actorId(st) === 'p1',
+      { round: st.round, actor: cho.actorId(st) });
+    const q1word = st.word;
+    const q1actor = cho.actorId(st);
+    const cr = cho.action(st, q1actor, { type: 'answer', text: q1word });
+    check('초성: 정답 → +1점 · +500코인 · 다음 문제로 (3/5) · 점수판 반영',
+      cr.ok && st.scores[q1actor] === 1 && st.coins[q1actor] === 500 && st.round === 2 && cho.view(st, q1actor).scores[q1actor] === 1, { sc: st.scores, coins: st.coins, round: st.round });
+    let guard = 0;
+    while (st.phase === 'play' && guard++ < 30) cho.action(st, cho.actorId(st), { type: 'answer', text: st.word });
+    check('초성: 5판 종료 → 결과 · 우승자 +3,000 보너스 + 모은 코인 델타 · 점수 순위',
+      st.phase === 'done' && !!st.result && st.result.winners.length >= 1 && st.result.deltas[st.result.winners[0]] >= 3000 && st.result.ranking.length === 2,
+      st.result);
+    const sim = cho.create(makePlayers(2), { rounds: '5', topic: 'random' });
+    let steps = 0, err = null;
+    while (sim.phase !== 'done' && steps < 200) {
+      const a = cho.actorId(sim);
+      const act = cho.bot(sim);
+      const rr = act ? cho.action(sim, a, act) : { ok: false, error: 'no bot' };
+      if (!rr || rr.ok === false) { err = { step: steps, act, rr }; break; }
+      steps++;
+    }
+    check('초성 봇 2명 자동 진행: 5문제 끝까지 오류 0 (힌트·정답·패스 혼합)', !err && sim.phase === 'done' && !!sim.result, { steps, err });
+  }
+
+  // ---- 22-7. 🎨 그림 퀴즈 ----
+  {
+    const dq = GAME_BY_ID.drawquiz;
+    check('그림 퀴즈: 단어 사전 100개 이상 · 중복 없음',
+      DRAW_WORDS.length >= 100 && new Set(DRAW_WORDS).size === DRAW_WORDS.length && DRAW_WORDS.every((w) => typeof w === 'string' && w.length >= 1),
+      { n: DRAW_WORDS.length, uniq: new Set(DRAW_WORDS).size });
+    check('그림 퀴즈: 색 5종(검정·빨강·파랑·초록·노랑) · 굵기 2종',
+      DRAW_COLORS.length === 5 && DRAW_COLORS.map((c) => c.name).join(',') === '검정,빨강,파랑,초록,노랑' && DRAW_WIDTHS.length === 2);
+    check('그림 퀴즈: 정답 판정 (공백·부호 무시)', isCorrectDraw('사과', ' 사과! ') === true && isCorrectDraw('사과', '사과의') === false && normDrawAnswer(' 사과 ') === '사과');
+
+    const pl = makePlayers(2);
+    const st = dq.create(pl, { roundsPerPlayer: '1', startSeat: 0 });
+    const word0 = st.word;
+    eq('그림 퀴즈: 2인 × 1바퀴 = 2판 · 출제자 p1 · draw 단계', [st.totalRounds, st.drawerId, st.phase, dq.actorId(st)].join(','), '2,p1,draw,p1');
+    check('그림 퀴즈: 출제자가 아니면 stroke/done 거부',
+      dq.action(st, 'p2', { type: 'stroke', stroke: { c: 0, w: 0, e: false, p: [[10, 10], [20, 20]] } }).ok === false &&
+      dq.action(st, 'p2', { type: 'done' }).ok === false);
+    const sr = dq.action(st, 'p1', { type: 'stroke', stroke: { c: 1, w: 1, e: false, p: [[-50, 10], [2000, 900], [500, 300]] } });
+    check('그림 퀴즈: stroke 추가 + 좌표 0~1000/0~750으로 제한',
+      sr.ok && st.strokes.length === 1 && st.strokes[0].p[0][0] === 0 && st.strokes[0].p[1][0] === 1000 && st.strokes[0].p[1][1] === 750, st.strokes[0]);
+    dq.action(st, 'p1', { type: 'stroke', stroke: { c: 2, w: 0, e: false, p: [[100, 100], [150, 150]] } });
+    check('그림 퀴즈: ↩ 되돌리기(undo) → 마지막 획 제거 · 🗑 전체 지우기(clear) → 모두 제거',
+      dq.action(st, 'p1', { type: 'undo' }).ok && st.strokes.length === 1 && dq.action(st, 'p1', { type: 'clear' }).ok && st.strokes.length === 0 && dq.action(st, 'p1', { type: 'undo' }).ok === false);
+    dq.action(st, 'p1', { type: 'stroke', stroke: { c: 0, w: 0, e: false, p: [[400, 300], [500, 350], [520, 420]] } });
+    dq.action(st, 'p1', { type: 'stroke', stroke: { c: 4, w: 1, e: true, p: [[450, 320], [480, 340]] } });
+    const dr = dq.action(st, 'p1', { type: 'done' });
+    const vG = dq.view(st, 'p2'), vD = dq.view(st, 'p1');
+    check('그림 퀴즈: 그리기 완료 → guess 단계 · 다른 사람 화면엔 제시어 없음(word null · canGuess · 초성 힌트 없음) · 출제자 화면엔 제시어',
+      dr.ok && st.phase === 'guess' && dq.actorId(st) === 'p2' && vG.word === null && vG.canGuess === true && vG.chosungHint === null && vG.wordLen === [...word0].length &&
+      !JSON.stringify(vG).includes(word0) && vG.strokes.length === 2 && vD.word === word0 && vD.isDrawer === true && vD.canGuess === false,
+      { ph: st.phase, w: vG.word, can: vG.canGuess, len: vG.wordLen, dw: vD.word });
+    check('그림 퀴즈: 출제자는 정답 입력 불가 · 패스는 시도 없는 추측자만',
+      dq.action(st, 'p1', { type: 'guess', text: word0, anyAct: true }).ok === false);
+    const wr = dq.action(st, 'p2', { type: 'guess', text: '없는단어', anyAct: true });
+    check('그림 퀴즈: 오답 → 땡! · 모두 시도하면 정답 공개하고 다음 출제자(p2)로 교대 · 그림 초기화',
+      wr.ok && st.round === 1 && st.phase === 'draw' && st.drawerId === 'p2' && st.strokes.length === 0 && st.log.some((l) => l.t.includes(`정답은 '${word0}'`) && l.t.includes('아쉽게')),
+      { round: st.round, drawer: st.drawerId });
+    dq.action(st, 'p2', { type: 'done' });
+    const word1 = st.word;
+    const vGuess2 = dq.view(st, 'p1');
+    const gr = dq.action(st, 'p1', { type: 'guess', text: `${word1}!`, anyAct: true });
+    check('그림 퀴즈: 정답 → 출제자 +200 · 정답자 +300코인 · 점수 반영 · 마지막 판 종료 후 우승 보너스 정산',
+      gr.ok && st.phase === 'done' && st.scores.p1 === 1 && st.coins.p1 === 300 && st.coins.p2 === 200 &&
+      st.result.winners.join(',') === 'p1' && st.result.deltas.p1 === 3300 && st.result.deltas.p2 === 200 && !JSON.stringify(vGuess2).includes(word1),
+      { ph: st.phase, sc: st.scores, coins: st.coins, res: st.result });
+    {
+      const stL = dq.create(makePlayers(2), { roundsPerPlayer: '1' });
+      for (let i = 0; i < DRAW_LIMITS.strokes; i++) dq.action(stL, stL.drawerId, { type: 'stroke', stroke: { c: 0, w: 0, e: false, p: [[10, 10], [20, 20]] } });
+      const over = dq.action(stL, stL.drawerId, { type: 'stroke', stroke: { c: 0, w: 0, e: false, p: [[10, 10], [20, 20]] } });
+      check('그림 퀴즈: 획 상한(80획) 넘으면 거부 (온라인 메시지 보호)', stL.strokes.length === DRAW_LIMITS.strokes && over.ok === false && !!over.error, over);
+    }
+    {
+      const bots2 = [{ id: 'b1', name: '봇1', emoji: '🤖', isBot: true }, { id: 'h1', name: '사람', emoji: '🙂', isBot: false }];
+      const sim = dq.create(bots2, { roundsPerPlayer: '1' });
+      const bw = sim.word;
+      eq('그림 퀴즈: 봇이 출제자면(b1) draw 단계 · actor b1 · drawerIsBot',
+        [sim.drawerId, dq.actorId(sim), dq.view(sim, 'h1').drawerIsBot].join(','), 'b1,b1,true');
+      const vh = dq.view(sim, 'h1');
+      check('그림 퀴즈: 봇 출제자 폴백 — 화면에 초성 힌트·글자수 표시 · 제시어(word)는 사람 화면에 절대 없음',
+        vh.word === null && vh.chosungHint === chosungOf(bw) && vh.wordLen === [...bw].length && !JSON.stringify(vh).includes(bw), { ch: vh.chosungHint, w: bw });
+      const b1 = dq.bot(sim); const r1 = dq.action(sim, 'b1', b1);
+      const b2 = dq.bot(sim); const r2 = dq.action(sim, 'b1', b2);
+      check('그림 퀴즈: 봇 출제자 행동(botDraw → done) 성공 → guess 단계 · 초성 힌트 유지',
+        b1 && b1.type === 'botDraw' && r1.ok && b2 && b2.type === 'done' && r2.ok && sim.phase === 'guess' && dq.view(sim, 'h1').chosungHint === chosungOf(bw), { b1, b2, ph: sim.phase });
+      const gr2 = dq.action(sim, 'h1', { type: 'guess', text: bw, anyAct: true });
+      check('그림 퀴즈: 봇 출제 그림에서 사람이 정답 → 다음 출제자 h1로 교대',
+        gr2.ok && sim.phase === 'draw' && sim.drawerId === 'h1' && sim.round === 1, { ph: sim.phase, d: sim.drawerId });
+      dq.action(sim, 'h1', { type: 'done' });
+      let steps = 0, err = null;
+      while (sim.phase !== 'done' && steps < 40) {
+        const a = dq.actorId(sim);
+        if (a !== 'b1') { err = { step: steps, unexpectedActor: a, ph: sim.phase }; break; }
+        const act = dq.bot(sim);
+        const rr = act ? dq.action(sim, a, act) : { ok: false, error: 'no bot' };
+        if (!rr || rr.ok === false) { err = { step: steps, act, rr }; break; }
+        steps++;
+      }
+      check('그림 퀴즈: 봇 추측자(b1)가 guess/pass로 마지막 판을 자동 진행 → 정상 종료',
+        !err && sim.phase === 'done' && !!sim.result, { steps, err, ph: sim.phase });
+    }
   }
 }
 
