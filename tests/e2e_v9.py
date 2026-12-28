@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """놀이방 fcr-v9 E2E
 1) 로컬(?server=off, 390×844)
-   - 로비 18게임 카드 + NEW 배지 5종 + 카테고리 칩(전체 18 · 화투 · 트럼프 · 보드·퍼즐 · 파티·퀴즈) 필터
+   - 로비 19게임 카드 + NEW 배지 5종 + 카테고리 칩(전체 19 · 화투 · 트럼프 · 보드·퍼즐 · 파티·퀴즈) 필터
    - ⇄ 카드 정리 버튼: 원카드(무늬순↔숫자순) · 고스톱(기본→월순→광·열·띠·피→기본) — 실제 버튼 클릭 · DOM 손패 순서 = 정렬 기대값 · 엔진 손패 불변
    - 신규 5종(💣 지뢰찾기 배틀 · 🔴 사목 · 🕵️ 라이어 게임 · 🔤 초성 퀴즈 · 🎨 그림 퀴즈) 실제 UI 클릭 진행/상호작용/가로 넘침 0/콘솔 에러 0 + 스크린샷
 2) 온라인 방(임시 card-room-server + 폰 2대): 그림 퀴즈 획(stroke) WS relay 실시간 동기화 + 채팅 입력창 정답 액션 처리 + 다음 출제자 교대
@@ -215,15 +215,15 @@ try:
         cards = L.locator('.game-card').count()
         new_badges = L.locator('.game-card .gc-new').count()
         new5_ok = all(L.locator(f'.game-card[data-game="{gid}"] .gc-new').count() == 1 for gid in ['minesweeper', 'connect4', 'liar', 'chosung', 'drawquiz'])
-        check('로비: 게임 카드 18개 · "18가지" 문구 · 신규 5종 모두 NEW 배지', cards == 18 and '18가지' in lobby and new5_ok and new_badges >= 5, {'cards': cards, 'new': new_badges})
+        check('로비: 게임 카드 19개 · "19가지" 문구 · 신규 5종 모두 NEW 배지', cards == 19 and '19가지' in lobby and new5_ok and new_badges >= 5, {'cards': cards, 'new': new_badges})
         chips = [t.strip() for t in L.locator('.cat-chips .cat-chip').all_inner_texts()]
-        check('로비: 카테고리 칩 5개 (전체 18 · 화투 · 트럼프 · 보드·퍼즐 · 파티·퀴즈)', chips == ['전체 18', '화투', '트럼프', '보드·퍼즐', '파티·퀴즈'], chips)
+        check('로비: 카테고리 칩 5개 (전체 19 · 화투 · 트럼프 · 보드·퍼즐 · 파티·퀴즈)', chips == ['전체 19', '화투', '트럼프', '보드·퍼즐', '파티·퀴즈'], chips)
         cat_counts = {}
-        for cat, expect in [('화투', 2), ('트럼프', 8), ('보드·퍼즐', 5), ('파티·퀴즈', 3), ('전체 18', 18)]:
+        for cat, expect in [('화투', 2), ('트럼프', 8), ('보드·퍼즐', 6), ('파티·퀴즈', 3), ('전체 19', 19)]:
             L.locator(f'.cat-chips .cat-chip:has-text("{cat}")').first.click(); L.wait_for_timeout(140)
             cat_counts[cat] = L.locator('.game-card').count()
-        check('로비: 카테고리 칩 필터 — 화투 2 · 트럼프 8 · 보드·퍼즐 5 · 파티·퀴즈 3 · 전체 18',
-              cat_counts == {'화투': 2, '트럼프': 8, '보드·퍼즐': 5, '파티·퀴즈': 3, '전체 18': 18}, cat_counts)
+        check('로비: 카테고리 칩 필터 — 화투 2 · 트럼프 8 · 보드·퍼즐 6 · 파티·퀴즈 3 · 전체 19',
+              cat_counts == {'화투': 2, '트럼프': 8, '보드·퍼즐': 6, '파티·퀴즈': 3, '전체 19': 19}, cat_counts)
         no_overflow(L, '로비 18게임')
         L.screenshot(path=os.path.join(OUT, 'v9-lobby-18.png'), full_page=True)
 

@@ -1212,3 +1212,83 @@ button.rc-code.rc-copy:active span { transform: translateY(2px); box-shadow: 0 1
 .dq-done-row { margin-top: 2px; }
 .dq-guess-bar { display: flex; flex-direction: column; gap: 6px; }
 .cho-form .btn, .liar-form .btn { flex: 0 0 auto; white-space: nowrap; padding: 0 12px; }
+
+/* ---------- 🪵 전통 윷놀이 (fcr-v10 · 19번째 게임) ---------- */
+.yut-board { display: flex; flex-direction: column; gap: 8px; }
+.yut-owners { flex-wrap: wrap; }
+.yut-pchip { border-left: 4px solid var(--yc, #ccc); }
+.yut-top { display: flex; align-items: center; gap: 10px; justify-content: space-between; background: #FFF8EC; border: 1.5px solid var(--line); border-radius: 16px; padding: 8px 10px; }
+.yut-sticks { display: flex; gap: 6px; align-items: center; }
+.yut-stick { position: relative; width: 30px; height: 34px; border-radius: 12px; display: grid; place-items: center; }
+.yut-stick.flat { background: linear-gradient(160deg, #FFF3D6, #F2D9A8); border: 2px solid #C9A26B; }
+.yut-stick.round { background: linear-gradient(160deg, #8B5E3C, #5E3A22); border: 2px solid #4A2C18; }
+.yut-stick.idle { background: #F5E6D0; border: 2px dashed #C9A26B; }
+.yut-mark { position: absolute; top: -5px; right: -5px; font-style: normal; font-size: 10px; font-weight: 900; color: #fff; background: #E5484D; border-radius: 50%; width: 15px; height: 15px; display: grid; place-items: center; line-height: 1; }
+.yut-sticks.roll .yut-stick { animation: yutFlip .45s ease; }
+@keyframes yutFlip { 0% { transform: rotateX(0) translateY(0); } 40% { transform: rotateX(90deg) translateY(-8px); } 100% { transform: rotateX(0) translateY(0); } }
+.yut-rollinfo { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.yut-roll-label { font-size: 13px; font-weight: 900; color: #6B4A12; }
+.yut-roll-btn { min-height: 40px; padding: 0 14px; font-size: 14px; }
+.yut-pending { display: flex; gap: 6px; flex-wrap: wrap; min-height: 28px; align-items: center; }
+.yut-res { border: 2px solid var(--line); background: #fff; border-radius: 999px; padding: 4px 10px; font-size: 13px; font-weight: 900; color: var(--ink); cursor: pointer; }
+.yut-res small { font-weight: 700; color: var(--muted); margin-left: 2px; }
+.yut-res.sel { border-color: var(--coral); background: #FFF0E8; box-shadow: 0 0 0 2px #FFD3BC; }
+.yut-res.chip { cursor: default; opacity: .85; }
+.yut-pending-empty { font-size: 12px; color: var(--muted); font-weight: 700; }
+.yut-board-wrap { width: 100%; max-width: 400px; margin: 0 auto; }
+.yut-svg { display: block; width: 100%; height: auto; }
+.yut-svg .yut-frame { fill: #FFF6E3; stroke: #C9A26B; stroke-width: 5; }
+.yut-svg .yut-diag { stroke: #D9B98A; stroke-width: 3; stroke-dasharray: 7 6; }
+.yut-svg text { pointer-events: none; user-select: none; }
+.yut-svg .yn-c { fill: #FFFDF6; stroke: #C9A26B; stroke-width: 2.5; }
+.yut-svg .yn.corner .yn-c { fill: #FFE9C7; stroke-width: 3; }
+.yut-svg .yn.room .yn-c { fill: #FFE0D6; stroke: #D99482; stroke-width: 3; }
+.yut-svg .yn-t { font-size: 12px; font-weight: 800; fill: #8A6A43; text-anchor: middle; dominant-baseline: central; }
+.yut-svg .yn-t.room { font-size: 14px; font-weight: 900; fill: #8A3A22; }
+.yut-svg .yn-lbl { font-size: 14px; font-weight: 900; fill: #8A5A22; text-anchor: middle; }
+.yut-svg .yn-hit { fill: rgba(255, 255, 255, 0.01); }
+.yut-svg .yn.src .yn-hit, .yut-svg .yn.dest .yn-hit { cursor: pointer; }
+.yut-svg .yn-ring { fill: none; pointer-events: none; }
+.yut-svg .yn-ring.src { stroke-width: 4; stroke-dasharray: 6 5; }
+.yut-svg .yn-ring.dest { stroke: #F59E0B; stroke-width: 5; animation: yutDest .9s ease-in-out infinite alternate; }
+@keyframes yutDest { from { stroke-opacity: .4; } to { stroke-opacity: 1; } }
+.yut-svg .yp-t { font-size: 12px; font-weight: 900; fill: #fff; text-anchor: middle; dominant-baseline: central; }
+.yut-svg .yp-t.sm { font-size: 10px; }
+.yut-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.yut-opt { flex: 1 1 auto; min-height: 40px; border-radius: 12px; border: 2px solid #F2D28B; background: #FFF8E2; color: #6B4A12; font-weight: 800; font-size: 13px; padding: 6px 10px; cursor: pointer; }
+.yut-opt.cap { border-color: #F0A49C; background: #FFE9E4; color: #A3271C; }
+.yut-opt.fin { border-color: #9CCBA8; background: #E7F5EA; color: #1E6B3A; }
+.yut-wait-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.yut-waitbtn { flex: 1 1 auto; min-height: 40px; border-radius: 12px; border: 2px solid #9CCBA8; background: #E7F5EA; color: #1E6B3A; font-weight: 800; font-size: 13px; padding: 6px 10px; cursor: pointer; }
+.yut-waitinfo { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11.5px; color: var(--ink2); font-weight: 700; }
+.yut-waitchip { border-left: 4px solid var(--yc); padding: 1px 6px; background: #FFF8EC; border-radius: 6px; }
+
+/* ---------- 🎛️ 게임 관리 — 은행장 게임별 ON/OFF (fcr-v10) ---------- */
+.gm-open-btn { white-space: nowrap; }
+.panel-title .pt-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.gm-info-hint { margin-bottom: 8px; }
+.game-card.off { opacity: .55; filter: grayscale(.35); }
+.gc-off { font-size: 9.5px; background: #6B5A4C; color: #fff; border-radius: 999px; padding: 2px 6px; font-weight: 900; flex: 0 0 auto; }
+.gm-modal .modal-body { max-height: 72vh; overflow-y: auto; }
+.gm-head { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.gm-count { font-size: 13px; font-weight: 800; color: var(--ink); }
+.gm-count b { color: var(--coral-d); }
+.gm-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.gm-note { font-size: 11.5px; color: var(--muted); font-weight: 700; }
+.gm-list { display: flex; flex-direction: column; gap: 4px; }
+.gm-cat { margin-bottom: 8px; }
+.gm-cat-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 6px 0 4px; font-size: 13px; }
+.gm-cat-head small { color: var(--muted); font-weight: 700; flex: 1 1 auto; }
+.gm-row { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 12px; background: #FFFDF8; border: 1.5px solid var(--line); }
+.gm-row.off { background: #F3EFEA; opacity: .88; }
+.gm-row.focus { border-color: var(--coral); box-shadow: 0 0 0 2px #FFD3BC; }
+.gm-emoji { font-size: 18px; width: 24px; text-align: center; flex: 0 0 auto; }
+.gm-info { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.gm-info b { font-size: 13px; }
+.gm-info i { font-style: normal; font-size: 11px; color: var(--muted); font-weight: 700; }
+.gm-switch { position: relative; flex: 0 0 auto; width: 78px; height: 32px; border-radius: 999px; border: 1.5px solid #D8CBBA; background: #E9E2D8; color: #6B5A4C; font-weight: 900; font-size: 11.5px; cursor: pointer; padding: 0; }
+.gm-switch .gm-knob { position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 2px 4px rgba(0, 0, 0, .22); transition: left .16s ease; }
+.gm-switch .gm-state { position: absolute; top: 50%; transform: translateY(-50%); right: 8px; }
+.gm-switch.on { background: #BFE3C8; border-color: #8FBF9F; color: #1E6B3A; }
+.gm-switch.on .gm-knob { left: 48px; }
+.gm-switch.on .gm-state { right: auto; left: 9px; }

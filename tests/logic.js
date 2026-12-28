@@ -20,6 +20,8 @@ import { LIAR_WORDS, LIAR_TOPICS, LIAR_HINTS, liarTally, normLiarText, liarWordC
 import { CHOSUNG_WORDS, CHOSUNG_TOPICS, chosungOf, normChosungAnswer, isCorrectChosung, chosungWordCount } from '../src/games/chosung.js';
 import { DRAW_WORDS, DRAW_COLORS, DRAW_WIDTHS, normDrawAnswer, isCorrectDraw, DRAW_LIMITS } from '../src/games/drawquiz.js';
 import { sortHandForDisplay, sortStandardCards, sortHwatuCards, cycleSortMode, setSortMode, SORT_MODES } from '../src/cardsort.js';
+import yutGame, { YUT_RESULTS, YUT_TRACKS, YUT_NODE_POS, YUT_NODES, YUT_CORNERS, rollYut, forward, backDest, adv, distToFinish, moveOptionsFor, nodeOf, canRoll, yutNodeLabel } from '../src/games/yutnori.js';
+import { normalizeDisabled, parseDisabled, serializeDisabled, isDisabledGame, toggleDisabled, visibleGames, countDisabled, loadDisabled, saveDisabled, DISABLED_KEY, DISABLED_MSG } from '../src/gamemanage.js';
 
 const results = [];
 let failed = 0;
@@ -2023,13 +2025,14 @@ const SIM_CONFIG = {
   sevenpoker: [{ n: 2 }, { n: 3 }, { n: 5 }],
   omok: [{ n: 2 }],
   ataxx: [{ n: 2 }, { n: 3 }, { n: 4 }],
+  yutnori: [{ n: 2 }, { n: 3 }, { n: 4 }, { n: 4, opts: { team: 'team' } }],
 };
 
 for (const game of GAMES) {
   const cfgs = SIM_CONFIG[game.id] || [{ n: 2 }];
   let ok = true, err = '', runs = 0, totalSteps = 0;
   const zeroSum = ['gostop', 'seotda', 'holdem', 'indianpoker', 'hula', 'sevenpoker', 'omok'].includes(game.id);
-  const bonusOnly = ['onecard', 'oldmaid', 'memory', 'ataxx'].includes(game.id);
+  const bonusOnly = ['onecard', 'oldmaid', 'memory', 'ataxx', 'yutnori'].includes(game.id);
   let zsOk = true, bonusOk = true;
   for (const c of cfgs) {
     const times = c.n === 1 ? 8 : 12;
@@ -2358,14 +2361,14 @@ for (const game of GAMES) {
 // ---------- 22. fcr-v9: 신규 게임 5종(지뢰찾기 배틀·사목·라이어 게임·초성 퀴즈·그림 퀴즈) + ⇄ 카드 정리 + 카테고리 ----------
 {
   // ---- 22-1. 카탈로그 18게임 · 카테고리 ----
-  eq('fcr-v9: 로비 게임 카탈로그 총 18게임', GAMES.length, 18);
-  const newIds = ['minesweeper', 'connect4', 'liar', 'chosung', 'drawquiz'];
-  check('fcr-v9: 신규 5종(지뢰찾기·사목·라이어·초성·그림 퀴즈) 등록 + NEW 배지',
+  eq('fcr-v10: 로비 게임 카탈로그 총 19게임', GAMES.length, 19);
+  const newIds = ['minesweeper', 'connect4', 'liar', 'chosung', 'drawquiz', 'yutnori'];
+  check('fcr-v9/v10: 신규 6종(지뢰찾기·사목·라이어·초성·그림 퀴즈·윷놀이) 등록 + NEW 배지',
     newIds.every((id) => GAME_BY_ID[id] && GAME_BY_ID[id].badge === 'NEW'), newIds.map((id) => [id, !!(GAME_BY_ID[id])]));
   const catCounts = {};
   for (const g of GAMES) catCounts[g.cat] = (catCounts[g.cat] || 0) + 1;
-  check('fcr-v9: 전 게임 카테고리 지정 (화투 2 · 트럼프 8 · 보드·퍼즐 5 · 파티·퀴즈 3)',
-    catCounts['화투'] === 2 && catCounts['트럼프'] === 8 && catCounts['보드·퍼즐'] === 5 && catCounts['파티·퀴즈'] === 3, catCounts);
+  check('fcr-v10: 전 게임 카테고리 지정 (화투 2 · 트럼프 8 · 보드·퍼즐 6 · 파티·퀴즈 3)',
+    catCounts['화투'] === 2 && catCounts['트럼프'] === 8 && catCounts['보드·퍼즐'] === 6 && catCounts['파티·퀴즈'] === 3, catCounts);
   check('fcr-v9: 신규 5종 인원/특성 (지뢰 1~4 · 사목 2 · 라이어 3~20 · 초성 1~20 · 그림 2~20)',
     GAME_BY_ID.minesweeper.minPlayers === 1 && GAME_BY_ID.minesweeper.maxPlayers === 4 &&
     GAME_BY_ID.connect4.minPlayers === 2 && GAME_BY_ID.connect4.maxPlayers === 2 &&
@@ -2802,6 +2805,286 @@ for (const game of GAMES) {
       check('그림 퀴즈: 봇 추측자(b1)가 guess/pass로 마지막 판을 자동 진행 → 정상 종료',
         !err && sim.phase === 'done' && !!sim.result, { steps, err, ph: sim.phase });
     }
+  }
+}
+
+// ---------- 23. fcr-v10: 🪵 전통 윷놀이 + 🎛️ 관리자(은행장) 게임 ON/OFF ----------
+{
+  const RP = (st, owner, no) => st.pieces.find((p) => p.owner === owner && p.no === no);
+  const setP = (p, track, idx) => { p.state = 'board'; p.track = track; p.idx = idx; };
+  const waitAll = (st) => st.pieces.forEach((p) => { p.state = 'wait'; p.track = null; p.idx = -1; });
+  const withRnd = (seq, fn) => {
+    const orig = Math.random; let i = 0;
+    Math.random = () => (i < seq.length ? seq[i++] : 0.9);
+    try { return fn(); } finally { Math.random = orig; }
+  };
+  const rndFor = (bits) => bits.map((b) => (b ? 0.1 : 0.9));   // 1 = 배(평평한 면)가 위
+
+  // ---- 23-1. 29칸 윷판 그래프 ----
+  eq('윷놀이: 윷판 29칸 (외곽 20 + 대각선 4+4 + 가운데 방 1)', YUT_NODES.length, 29);
+  check('윷놀이: 29칸 좌표 모두 고유 · 외곽 20칸(O0~O19) · 지름길 9칸 · 방(C)은 두 대각선이 공유',
+    new Set(YUT_NODES).size === 29 && YUT_NODES.filter((n) => /^O\d+$/.test(n)).length === 20 &&
+    ['A1', 'A2', 'A3', 'A4', 'B1', 'B2', 'B3', 'B4', 'C'].every((n) => !!YUT_NODE_POS[n]) &&
+    YUT_TRACKS.A.filter((n) => n === 'C').length === 1 && YUT_TRACKS.B.filter((n) => n === 'C').length === 1);
+  check('윷놀이: 이름 붙은 자리 — 출발·도착(참먹이) · 모(5) · 뒷모(10) · 찌모(15) · 방(가운데)',
+    yutNodeLabel('O0') === '출발·도착' && yutNodeLabel('O5') === '모(5)' && yutNodeLabel('O10') === '뒷모(10)' && yutNodeLabel('O15') === '찌모(15)' && yutNodeLabel('C') === '방' && YUT_CORNERS.length === 5);
+  check('윷놀이: 트랙 구성 — 바깥 19칸(20걸음 완주) · 모 대각선 10칸(11걸음) · 뒷모 대각선 5칸(6걸음) · 방→참먹이 2칸(3걸음)',
+    YUT_TRACKS.outer.length === 19 && YUT_TRACKS.A.length === 10 && YUT_TRACKS.B.length === 5 && YUT_TRACKS.C.length === 2 &&
+    YUT_TRACKS.outer[0] === 'O1' && YUT_TRACKS.outer[4] === 'O5' && YUT_TRACKS.outer[9] === 'O10' && YUT_TRACKS.outer[14] === 'O15' && YUT_TRACKS.outer[18] === 'O19');
+  check('윷놀이: 완주까지 남은 거리 — 모 6칸 · 뒷모 6칸 · 방 3칸 · O19 1칸',
+    distToFinish('outer', 4) === 6 && distToFinish('outer', 9) === 6 && distToFinish('A', 2) === 3 && distToFinish('B', 2) === 3 && distToFinish('outer', 18) === 1);
+
+  // ---- 23-2. 도·개·걸·윷·모·빽도 (윷가락 4개 16조합) ----
+  const rollWith = (bits, backdo = true) => { let k = 0; const rnd = () => (bits[k++] ? 0.1 : 0.9); return rollYut(rnd, backdo); };
+  const cnt = (backdo) => { const c = {}; for (let m = 0; m < 16; m++) { const bits = [0, 1, 2, 3].map((i) => (m >> i) & 1); const r = rollWith(bits, backdo).r; c[r] = (c[r] || 0) + 1; } return c; };
+  const cOn = cnt(true), cOff = cnt(false);
+  check('윷놀이: 윷가락 4개 16조합 — 빽도 포함 시 도 3 · 개 6 · 걸 4 · 윷 1 · 모 1 · 빽도 1',
+    cOn.do === 3 && cOn.gae === 6 && cOn.geol === 4 && cOn.yut === 1 && cOn.mo === 1 && cOn.backdo === 1, cOn);
+  check('윷놀이: 빽도 옵션 끄면 표시 가락 조합도 도가 됨 — 도 4 · 빽도 0',
+    cOff.do === 4 && !cOff.backdo && cOff.gae === 6 && cOff.geol === 4 && cOff.yut === 1 && cOff.mo === 1, cOff);
+  check('윷놀이: 표시된 가락 하나만 배=빽도 · 다른 가락 하나만 배=도 · 둘=개 · 셋=걸 · 0개=윷 · 4개=모',
+    rollWith([1, 0, 0, 0]).r === 'backdo' && rollWith([0, 1, 0, 0]).r === 'do' && rollWith([1, 1, 0, 0]).r === 'gae' &&
+    rollWith([1, 1, 1, 0]).r === 'geol' && rollWith([0, 0, 0, 0]).r === 'yut' && rollWith([1, 1, 1, 1]).r === 'mo' &&
+    rollWith([0, 1, 0, 0], false).r === 'do');
+  eq('윷놀이: 결과별 이동 칸 (도1·개2·걸3·윷4·모5·빽도-1)', Object.values(YUT_RESULTS).map((d) => d.steps).join(','), '1,2,3,4,5,-1');
+
+  // ---- 23-3. 지름길 (모·뒷모·방) ----
+  check('윷놀이: 모(O5)에서 3칸 → 대각선 방(C)', forward('outer', 4, 3).track === 'A' && forward('outer', 4, 3).idx === 2 && YUT_TRACKS.A[2] === 'C');
+  check('윷놀이: 모에서 6칸이면 방을 지나쳐 찌모(O15) · 10칸은 아직 · 11칸이면 완주',
+    YUT_TRACKS.A[forward('outer', 4, 6).idx] === 'O15' && forward('outer', 4, 10).out === false && forward('outer', 4, 11).out === true && forward('outer', 4, 15).out === true);
+  check('윷놀이: 뒷모(O10)에서 대각선 6칸이면 완주 (5칸은 B4)',
+    forward('outer', 9, 5).track === 'B' && forward('outer', 9, 5).idx === 4 && forward('outer', 9, 6).out === true);
+  check('윷놀이: 방에 멈춘 말은 다음 이동에 참먹이 쪽 최단 — 1칸 B3 · 2칸 B4 · 3칸 완주 (A·B 어느 쪽에서 왔든)',
+    forward('A', 2, 1).track === 'C' && YUT_TRACKS.C[forward('A', 2, 1).idx] === 'B3' && YUT_TRACKS.C[forward('A', 2, 2).idx] === 'B4' &&
+    forward('A', 2, 3).out === true && forward('B', 2, 3).out === true && forward('B', 2, 1).track === 'C');
+  check('윷놀이: 모서리를 지나치기만 하면 바깥 길 유지 — O3(+2)=O5에 꼭 멈춤 · O4(+2)=O6(지나침)',
+    YUT_TRACKS.outer[forward('outer', 2, 2).idx] === 'O5' && forward('outer', 2, 2).track === 'outer' &&
+    YUT_TRACKS.outer[forward('outer', 3, 2).idx] === 'O6' && forward('outer', 3, 2).track === 'outer');
+  check('윷놀이: 바깥 둘레 완주 20걸음 (O19에서 1걸음이면 완주)', forward('outer', 18, 1).out === true && forward('outer', 17, 1).out === false);
+  check('윷놀이: 대기열에서 — 도→O1 · 개→O2 · 걸→O3 · 윷→O4 · 모→O5(모)',
+    YUT_TRACKS.outer[adv('outer', 0).idx] === 'O1' && YUT_TRACKS.outer[adv('outer', 1).idx] === 'O2' && YUT_TRACKS.outer[adv('outer', 2).idx] === 'O3' &&
+    YUT_TRACKS.outer[adv('outer', 3).idx] === 'O4' && YUT_TRACKS.outer[adv('outer', 4).idx] === 'O5');
+  check('윷놀이: 빽도 경로 — O1→대기열 · A1→모(O5) · B1→뒷모(O10) · 방(A)→A2 · 방(B)→B2 · B3→방',
+    backDest('outer', 0).wait === true && backDest('A', 0).track === 'outer' && backDest('A', 0).idx === 4 &&
+    backDest('B', 0).track === 'outer' && backDest('B', 0).idx === 9 && backDest('A', 2).track === 'A' && backDest('A', 2).idx === 1 &&
+    backDest('B', 2).track === 'B' && backDest('B', 2).idx === 1 && backDest('C', 0).track === 'B' && backDest('C', 0).idx === 2);
+
+  // ---- 23-4. 게임 만들기 · 옵션 ----
+  {
+    const st = yutGame.create(makePlayers(2), {});
+    eq('윷놀이: create — 기본 말 4개씩 · 선 p1 · 개인전(소유자=자기)', [st.pieces.length, st.ownerOf.p1, st.ownerOf.p2, yutGame.actorId(st), st.teamMode].join(','), '8,p1,p2,p1,false');
+    check('윷놀이: 등록 정보 — 보드·퍼즐 · 2~4인 · NEW 배지', GAME_BY_ID.yutnori.cat === '보드·퍼즐' && GAME_BY_ID.yutnori.minPlayers === 2 && GAME_BY_ID.yutnori.maxPlayers === 4 && GAME_BY_ID.yutnori.badge === 'NEW', GAME_BY_ID.yutnori.cat);
+    check('윷놀이: 옵션 3종(말 개수 2/3/4 · 편 나누기 개인전/2:2 팀전 · 빽도 포함/없음)',
+      GAME_BY_ID.yutnori.options.length === 3 && GAME_BY_ID.yutnori.options[0].choices.length === 3 && GAME_BY_ID.yutnori.options[1].choices.some((c) => c.v === 'team') && GAME_BY_ID.yutnori.options[2].choices.some((c) => c.v === 'off'));
+    const st2 = yutGame.create(makePlayers(3), { pieces: '2' });
+    check('윷놀이: 말 개수 옵션 2개 → 한 사람당 말 2개', st2.pieces.length === 6 && st2.pieces.filter((p) => p.owner === 'p1').length === 2);
+    const stT = yutGame.create(makePlayers(4), { team: 'team' });
+    check('윷놀이: 4인 팀전 — 팀 A(p1·p3) vs 팀 B(p2·p4) · 말은 팀 소유(팀당 4개)',
+      stT.teamMode === true && stT.owners.length === 2 && stT.owners[0].members.join(',') === 'p1,p3' && stT.owners[1].members.join(',') === 'p2,p4' &&
+      stT.ownerOf.p3 === 't0' && stT.ownerOf.p4 === 't1' && stT.pieces.filter((p) => p.owner === 't0').length === 4);
+    const st3 = yutGame.create(makePlayers(3), { team: 'team' });
+    check('윷놀이: 팀전은 4명일 때만 — 3인이면 개인전으로 진행', st3.teamMode === false && st3.owners.length === 3 && st3.log[0].t.includes('팀전은 4명일 때만'));
+  }
+
+  // ---- 23-5. 던지기 · 결과 누적 · 윷·모 한 번 더 ----
+  {
+    const st = yutGame.create(makePlayers(2), {});
+    withRnd(rndFor([1, 1, 1, 1]), () => {
+      const r = yutGame.action(st, 'p1', { type: 'roll' });
+      check('윷놀이: 모(5칸) → 결과 배열에 추가 · 한 번 더 던질 수 있음(again) · 윷가락 4개 기록',
+        r.ok && st.pending.join(',') === 'mo' && st.again === true && canRoll(st) && st.lastRoll.result === 'mo' && st.lastRoll.sticks.length === 4 && st.log.some((l) => l.t.includes('모!') && l.t.includes('한 번 더')));
+    });
+    withRnd(rndFor([0, 1, 0, 0]), () => {
+      const r = yutGame.action(st, 'p1', { type: 'roll' });
+      check('윷놀이: 한 번 더 던져 도 — 결과 [모, 도] 누적 · again 해제', r.ok && st.pending.join(',') === 'mo,do' && st.again === false && !canRoll(st));
+    });
+    const r1 = yutGame.action(st, 'p1', { type: 'move', ri: 0, target: 'wait' });
+    check('윷놀이: 결과 배정 — 모로 새 말을 내면 5번째 칸 모(O5)에 꼭 멈춤 · 남은 결과 [도] · 차례 유지',
+      r1.ok && nodeOf(RP(st, 'p1', 1)) === 'O5' && st.pending.join(',') === 'do' && yutGame.actorId(st) === 'p1');
+    const r2 = yutGame.action(st, 'p1', { type: 'move', ri: 0, target: 'wait' });
+    check('윷놀이: 도로 다음 말 내기 → O1 · 결과 소진 · 한 번 더 없음 → 차례 p2로',
+      r2.ok && nodeOf(RP(st, 'p1', 2)) === 'O1' && st.pending.length === 0 && st.again === false && yutGame.actorId(st) === 'p2');
+    withRnd(rndFor([0, 0, 0, 0]), () => {
+      const r = yutGame.action(st, 'p2', { type: 'roll' });   // 윷(4칸)
+      check('윷놀이: p2 윷 → 결과 [윷] · again', r.ok && st.pending.join(',') === 'yut' && st.again === true);
+    });
+    const r3 = yutGame.action(st, 'p2', { type: 'move', ri: 0, target: 'wait' });
+    check('윷놀이: 윷을 쓰고 나면 같은 사람(p2)이 한 번 더 던짐 — 차례 유지 · canRoll',
+      r3.ok && nodeOf(RP(st, 'p2', 1)) === 'O4' && yutGame.actorId(st) === 'p2' && st.canRoll !== false && canRoll(st));
+    withRnd(rndFor([1, 0, 0, 0]), () => { yutGame.action(st, 'p2', { type: 'roll' }); });   // 빽도
+    check('윷놀이: 빽도가 결과에 쌓임 · again 아님', st.pending.join(',') === 'backdo' && st.again === false);
+    const r4 = yutGame.action(st, 'p2', { type: 'move', ri: 0, target: 'O4' });   // O4 → O3
+    check('윷놀이: 빽도로 O4 → O3 한 칸 뒤로 · 결과 소진 후 p1 차례', r4.ok && nodeOf(RP(st, 'p2', 1)) === 'O3' && yutGame.actorId(st) === 'p1');
+  }
+
+  // ---- 23-6. 지름길 (모 → 방 → 완주) ----
+  {
+    const st = yutGame.create(makePlayers(2), {});
+    waitAll(st);
+    setP(RP(st, 'p1', 1), 'outer', 4);   // O5(모)
+    st.cur = 0; st.pending = ['geol']; st.again = false;
+    const r = yutGame.action(st, 'p1', { type: 'move', ri: 0, target: 'O5' });
+    check('윷놀이: 모(O5)에 선 말이 걸(3) → 대각선 지름길로 방(C)에 멈춤',
+      r.ok && nodeOf(RP(st, 'p1', 1)) === 'C' && RP(st, 'p1', 1).track === 'A' && st.log.some((l) => l.t.includes('방')));
+    st.cur = 0; st.pending = ['geol']; st.again = false;
+    const v = yutGame.view(st, 'p1');
+    check('윷놀이: 방에 멈춘 말의 다음 결과 미리보기 — 걸(3)이면 완주(out) · 대기열의 말은 O3', v.moves.some((m) => m.target === 'C' && m.out === true) && v.moves.some((m) => m.target === 'wait' && m.dest === 'O3'), v.moves);
+    const r2 = yutGame.action(st, 'p1', { type: 'move', ri: 0, target: 'C' });
+    check('윷놀이: 방에서 참먹이 쪽 최단으로 걸(3) 완주', r2.ok && RP(st, 'p1', 1).state === 'done' && st.log.some((l) => l.t.includes('완주')));
+  }
+
+  // ---- 23-7. 잡기 + 한 번 더 ----
+  {
+    const st = yutGame.create(makePlayers(3), {});
+    waitAll(st);
+    setP(RP(st, 'p1', 1), 'outer', 1);   // O2
+    setP(RP(st, 'p2', 1), 'outer', 2);   // O3
+    setP(RP(st, 'p2', 2), 'outer', 2);   // O3 (업힌 상대 2동)
+    setP(RP(st, 'p3', 1), 'outer', 5);   // O6
+    st.cur = 0; st.pending = ['do']; st.again = false;
+    const r = yutGame.action(st, 'p1', { type: 'move', ri: 0, target: 'O2' });
+    check('윷놀이: 잡기 — O2→O3 도착, 상대 말 2개(업힌 말 포함) 모두 대기열로 · 한 번 더 · 차례 유지 · 다른 상대 말은 그대로',
+      r.ok && nodeOf(RP(st, 'p1', 1)) === 'O3' && RP(st, 'p2', 1).state === 'wait' && RP(st, 'p2', 2).state === 'wait' && nodeOf(RP(st, 'p3', 1)) === 'O6' &&
+      st.again === true && st.cur === 0 && st.pending.length === 0 && canRoll(st) && st.log.some((l) => l.t.includes('잡았다')), st.log.slice(-2).map((l) => l.t));
+  }
+
+  // ---- 23-8. 업기 ----
+  {
+    const st = yutGame.create(makePlayers(2), {});
+    waitAll(st);
+    setP(RP(st, 'p1', 1), 'outer', 1);   // O2
+    setP(RP(st, 'p1', 2), 'outer', 4);   // O5
+    st.cur = 0; st.pending = ['geol']; st.again = false;
+    const opts = moveOptionsFor(st, 'p1', 'geol');
+    check('윷놀이: 이동 선택지 — 같은 결과로 옮길 수 있는 말들(업기 대상·대기열 포함)',
+      opts.some((o) => o.target === 'O2' && o.dest === 'O5' && o.stack === 1) && opts.some((o) => o.target === 'O5') && opts.some((o) => o.target === 'wait' && o.dest === 'O3'), opts);
+    const r = yutGame.action(st, 'p1', { type: 'move', ri: 0, target: 'O2' });
+    const atO5 = st.pieces.filter((p) => p.owner === 'p1' && p.state === 'board' && nodeOf(p) === 'O5').length;
+    check('윷놀이: 업기 — 내 말이 있는 칸에 도착하면 한 덩어리(2동)', r.ok && atO5 === 2 && st.log.some((l) => l.t.includes('업기!')), atO5);
+    st.cur = 0; st.pending = ['do']; st.again = false;
+    const v = yutGame.view(st, 'p1');
+    const r2 = yutGame.action(st, 'p1', { type: 'move', ri: 0, target: 'O5' });
+    check('윷놀이: 업힌 2동이 함께 이동 → 둘 다 A1(모 대각선 첫 칸) · 말 번호 유지',
+      r2.ok && v.moves.some((m) => m.target === 'O5' && m.dest === 'A1') && nodeOf(RP(st, 'p1', 1)) === 'A1' && nodeOf(RP(st, 'p1', 2)) === 'A1' && RP(st, 'p1', 1).no === 1 && RP(st, 'p1', 2).no === 2);
+  }
+
+  // ---- 23-9. 빽도 ----
+  {
+    const st = yutGame.create(makePlayers(2), {});
+    waitAll(st);
+    st.cur = 0; st.pending = ['backdo']; st.again = false;
+    const v = yutGame.view(st, 'p1');
+    check('윷놀이: 빽도 — 말판 위에 내 말이 없으면 도처럼 새 말을 첫 칸에 내는 선택지',
+      v.moves.length === 1 && v.moves[0].target === 'wait' && v.moves[0].dest === 'O1' && v.moves[0].asDo === true, v.moves);
+    const r = yutGame.action(st, 'p1', { type: 'move', ri: 0, target: 'wait' });
+    check('윷놀이: 빽도(말판이 빈 경우) → 새 말 O1 · 로그 안내', r.ok && nodeOf(RP(st, 'p1', 1)) === 'O1' && st.log.slice(-1)[0].t.includes('빽도'));
+    st.cur = 0; st.pending = ['backdo']; st.again = false;
+    const r2 = yutGame.action(st, 'p1', { type: 'move', ri: 0, target: 'O1' });
+    check('윷놀이: 빽도 — 첫 칸(O1) 말은 대기열로 돌아감', r2.ok && RP(st, 'p1', 1).state === 'wait');
+    setP(RP(st, 'p1', 1), 'A', 0);   // A1
+    st.cur = 0; st.pending = ['backdo']; st.again = false;
+    const r3 = yutGame.action(st, 'p1', { type: 'move', ri: 0, target: 'A1' });
+    check('윷놀이: 빽도 — 대각선 A1 → 모(O5)로 되돌아감', r3.ok && nodeOf(RP(st, 'p1', 1)) === 'O5' && RP(st, 'p1', 1).track === 'outer');
+    setP(RP(st, 'p1', 1), 'A', 2);   // 방
+    st.cur = 0; st.pending = ['backdo']; st.again = false;
+    const r4 = yutGame.action(st, 'p1', { type: 'move', ri: 0, target: 'C' });
+    check('윷놀이: 빽도 — 방에 있던 말은 들어왔던 대각선(A2)으로', r4.ok && nodeOf(RP(st, 'p1', 1)) === 'A2' && RP(st, 'p1', 1).track === 'A');
+  }
+
+  // ---- 23-10. 완주 · 승리 정산 ----
+  {
+    const st = yutGame.create(makePlayers(2), { pieces: '2' });
+    waitAll(st);
+    setP(RP(st, 'p1', 1), 'outer', 18);   // O19
+    setP(RP(st, 'p1', 2), 'outer', 17);   // O18
+    st.cur = 0; st.pending = ['do']; st.again = false;
+    const r = yutGame.action(st, 'p1', { type: 'move', ri: 0, target: 'O19' });
+    check('윷놀이: 마지막 칸(O19)에서 도 → 완주(나기) · 남은 말 1개 · 게임은 계속', r.ok && RP(st, 'p1', 1).state === 'done' && st.phase === 'play' && st.log.some((l) => l.t.includes('완주')));
+    st.cur = 0; st.pending = ['gae']; st.again = false;
+    const r2 = yutGame.action(st, 'p1', { type: 'move', ri: 0, target: 'O18' });
+    const res = st.result || {};
+    check('윷놀이: 말을 모두 완주하면 승리 — phase done · 승자 p1 · 우승 보너스 +3,000코인 델타',
+      r2.ok && st.phase === 'done' && res.winners.join(',') === 'p1' && res.deltas.p1 === 3000 && res.deltas.p2 === 0 && res.ranking[0] === 'p1' && res.bonus === 3000 && yutGame.actorId(st) === null && !!res.lines && res.lines[0].includes('+3,000'), res);
+  }
+
+  // ---- 23-11. 봇 완주 30판 (2·3·4인 · 팀전 · 말 2/3/4 · 빽도 on/off) ----
+  {
+    let fails = 0, stepsMax = 0, detail = '';
+    for (let k = 0; k < 30; k++) {
+      const n = [2, 3, 4][k % 3];
+      const team = n === 4 && k % 2 === 0 ? 'team' : 'solo';
+      const st = yutGame.create(makePlayers(n), { pieces: ['4', '2', '3'][k % 3], team, backdo: k % 4 === 0 ? 'off' : 'on' });
+      let steps = 0;
+      try {
+        while (st.phase !== 'done' && steps < 4000) {
+          const pid = yutGame.actorId(st);
+          if (!pid) throw new Error('actor 없음 phase=' + st.phase);
+          const a = yutGame.bot(st);
+          if (!a) throw new Error('봇 행동 없음 phase=' + st.phase);
+          const r = yutGame.action(st, pid, a);
+          if (!r || r.ok === false) throw new Error(`step ${steps} ${JSON.stringify(a)} → ${r && r.error}`);
+          JSON.parse(JSON.stringify(yutGame.view(st, pid)));
+          steps++;
+        }
+        if (st.phase !== 'done' || !st.result) throw new Error('완주 못 함 (' + steps + '수)');
+        stepsMax = Math.max(stepsMax, steps);
+        const wOk = st.result.winners.length === (st.teamMode ? 2 : 1) && st.result.winners.every((w) => st.result.deltas[w] === 3000);
+        if (!wOk) throw new Error('승자/보너스 이상 ' + JSON.stringify(st.result.winners));
+      } catch (e) { fails++; detail = `k=${k} n=${n} team=${team}: ${e.message}`; break; }
+    }
+    check('윷놀이: 봇 완주 30판 (2·3·4인 · 팀전 · 말 2/3/4개 · 빽도 on/off) — 거부 0 · 무한 대기 0 · 승자·보너스 정상', fails === 0 && stepsMax > 0, detail);
+    const stT = yutGame.create(makePlayers(4), { team: 'team' });
+    let tsteps = 0, terr = '';
+    while (stT.phase !== 'done' && tsteps < 4000) {
+      const pid = yutGame.actorId(stT); const a = yutGame.bot(stT); const r = yutGame.action(stT, pid, a);
+      if (!r || r.ok === false) { terr = JSON.stringify(r); break; }
+      tsteps++;
+    }
+    check('윷놀이: 팀전 봇 대전 — 우승 팀 두 명 모두 승자 · 각자 +3,000코인', !terr && stT.phase === 'done' && stT.result.winners.length === 2 && stT.result.winners.every((w) => stT.result.deltas[w] === 3000) && stT.result.customTitle === true && stT.result.title.includes('승리'), { terr, res: stT.result && stT.result.winners });
+  }
+
+  // ---- 23-12. 뷰 · 거부 · 결과 버리기 ----
+  {
+    const st = yutGame.create(makePlayers(2), {});
+    waitAll(st);
+    st.cur = 0; st.pending = ['do']; st.again = false;
+    const v = yutGame.view(st, 'p1');
+    const rt = JSON.parse(JSON.stringify(v));
+    check('윷놀이: view — JSON 직렬화 · me/actorId · pending 결과마다 moves(대기열·말판 이동) · 참가자/말 정보',
+      rt.me === 'p1' && rt.actorId === 'p1' && rt.pending.join(',') === 'do' && rt.moves.length === 1 && rt.moves[0].target === 'wait' && rt.moves[0].dest === 'O1' && rt.owners.length === 2 && rt.pieces.length === 8);
+    const bad = yutGame.action(st, 'p2', { type: 'move', ri: 0, target: 'wait' });
+    check('윷놀이: 차례가 아니면 행동 거부', bad.ok === false && /차례/.test(bad.error || ''));
+    const bad2 = yutGame.action(st, 'p1', { type: 'move', ri: 0, target: 'O9' });
+    check('윷놀이: 옮길 수 없는 칸은 거부 · 결과는 그대로', bad2.ok === false && st.pending.length === 1);
+    const sk = yutGame.action(st, 'p1', { type: 'skip' });
+    check('윷놀이: 결과 버리기 → pending 비움 · 한 번 더 아니면 다음 사람 차례', sk.ok && st.pending.length === 0 && yutGame.actorId(st) === 'p2');
+  }
+
+  // ---- 23-13. 🎛️ 관리자(은행장) 게임별 ON/OFF — 저장 · 필터 · 차단 문구 ----
+  const ids19 = GAMES.map((g) => g.id);
+  eq('게임 관리: 차단 안내 문구', DISABLED_MSG, '현재 관리자가 잠시 꺼 둔 게임이에요');
+  eq('게임 관리: 저장 키', DISABLED_KEY, 'fcr_disabled_games_v1');
+  eq('게임 관리: 목록 정리 — 중복 제거 · 없는 게임 id 제외 · GAMES 순서 유지', normalizeDisabled(['yutnori', 'gostop', 'yutnori', 'nope', '', null], ids19).join(','), 'gostop,yutnori');
+  check('게임 관리: 망가진 저장값·없는 게임은 빈 목록/무시', parseDisabled('{broken', ids19).length === 0 && parseDisabled(null, ids19).length === 0 && parseDisabled('["bogus"]', ids19).length === 0);
+  check('게임 관리: 켜기/끄기 토글 — 끄면 추가 · 다시 누르면 켜짐(제거)', (() => { const a = toggleDisabled([], 'yutnori'); const b = toggleDisabled(a, 'gostop'); const c = toggleDisabled(b, 'yutnori'); return a.join(',') === 'yutnori' && b.join(',') === 'yutnori,gostop' && c.join(',') === 'gostop'; })());
+  eq('게임 관리: serializeDisabled — 중복 제거한 JSON 배열', serializeDisabled(['gostop', 'gostop', 'yutnori']), '["gostop","yutnori"]');
+  {
+    const fake = { data: {}, getItem(k) { return k in this.data ? this.data[k] : null; }, setItem(k, v) { this.data[k] = String(v); } };
+    const off = ['yutnori', 'liar'];
+    check('게임 관리: localStorage 저장/불러오기 라운드트립 (불러올 때 GAMES 순서로 정리)', saveDisabled(fake, off) && fake.data[DISABLED_KEY] === '["yutnori","liar"]' && loadDisabled(fake, ids19).join(',') === 'liar,yutnori', fake.data);
+    check('게임 관리: 저장소가 없거나 망가져도 안전(빈 목록)', loadDisabled(null, ids19).length === 0 && loadDisabled({ getItem() { throw new Error('x'); } }, ids19).length === 0);
+  }
+  {
+    const off = ['yutnori', 'gostop'];
+    const visible = visibleGames(GAMES, off, false);
+    const allForManager = visibleGames(GAMES, off, true);
+    check('게임 관리: 일반 로비엔 꺼진 게임 숨김(19→17) · 은행장(관리자) 화면엔 전부 보임(꺼짐 배지용)',
+      visible.length === 17 && !visible.some((g) => g.id === 'yutnori' || g.id === 'gostop') && allForManager.length === 19 && countDisabled(off) === 2 && isDisabledGame(off, 'yutnori') && !isDisabledGame(off, 'liar'));
+    check('게임 관리: 꺼 둔 게임이 없으면 19개 모두 보임 · 모두 켜기(빈 목록)로 복구',
+      visibleGames(GAMES, [], false).length === 19 && visibleGames(GAMES, normalizeDisabled([], ids19), false).length === 19 && countDisabled([]) === 0);
+    const after = toggleDisabled(toggleDisabled(off, 'yutnori'), 'gostop');
+    check('게임 관리: 꺼진 두 게임을 하나씩 다시 켜면 빈 목록 → 로비 19개 복구',
+      after.length === 0 && visibleGames(GAMES, after, false).length === 19);
   }
 }
 

@@ -5,6 +5,7 @@ import * as audio from './audio.js';
 import * as wallet from './wallet.js';
 import { GAMES, GAME_BY_ID, GAME_CATS } from './games/index.js';
 import { cycleSortMode, sortModeLabel } from './cardsort.js';
+import { loadDisabled, saveDisabled, normalizeDisabled, isDisabledGame, toggleDisabled, visibleGames, countDisabled, DISABLED_MSG } from './gamemanage.js';
 import { qrSVG } from './qr.js';
 import { getHwatu, hwatuSVG } from './hwatu.js';
 import { pCard } from './cards.js';
@@ -22,6 +23,7 @@ const S = {
   tab: 'local',           // 로비 탭: 'local' | 'online'
   mode: 'local',          // 'local' | 'host' | 'guest'
   gameCat: 'all',         // fcr-v9: 로비 카테고리 칩 ('all' | '화투' | '트럼프' | '보드·퍼즐' | '파티·퀴즈')
+  disabledGames: [],      // fcr-v10: 은행장이 꺼 둔 게임 id 목록 (localStorage fcr_disabled_games_v1)
   local: { seats: [], wins: {}, seq: 1 },
   online: null,           // { code, hostApi|guestApi, meId, players:[], wins:{} }
   session: null,
@@ -32,6 +34,9 @@ let sidSeq = 0;
 let walletModalCtx = null;
 let walletTab = 'wallet'; // 'wallet' | 'banker'
 let bankerVerified = false;
+let gmVerified = false;   // fcr-v10: 게임 관리(켜기/끄기) PIN 확인 여부
+let gmViewMode = 'all';   // fcr-v10: 게임 관리 목록 보기 ('all' | 'cat')
+let gmCtx = null;         // fcr-v10: 열려 있는 게임 관리 모달
 const $ = (sel, root = document) => root.querySelector(sel);
 
 // ============================================================
@@ -43,6 +48,7 @@ function loadLocal() {
   try { wins = JSON.parse(localStorage.getItem(WINS_KEY) || '{}') || {}; } catch (e) { /* ignore */ }
   seats = seats.filter((s) => s && (s.bot || (s.accountId && wallet.getAccount(s.accountId))));
   S.local = { seats, wins, seq };
+  S.disabledGames = loadDisabled(localStorage, validGameIds());
 }
 function saveLocal() {
   try {
@@ -161,7 +167,10 @@ function renderLobby() {
   const tab = S.mode === 'local' ? S.tab : 'online';
   const chatFocus = captureChatFocus();
   const cat = S.gameCat || 'all';
-  const shownGames = cat === 'all' ? GAMES : GAMES.filter((g) => g.cat === cat);
+  const disabled = effectiveDisabled();
+  const manager = canManageGames();
+  const visibleAll = visibleGames(GAMES, disabled, manager);
+  const shownGames = cat === 'all' ? visibleAll : visibleAll.filter((g) => g.cat === cat);
   scr.innerHTML = `
     <div class="lobby">
       <section class="hero">
@@ -177,21 +186,23 @@ function renderLobby() {
           ${tab === 'local' ? localRoomHtml() : onlineRoomHtml()}
         </section>
         <section class="panel games-panel">
-          <div class="panel-title"><span>🎮 게임 고르기</span><small>${S.mode === 'guest' ? '방장이 게임을 골라요!' : `탭해서 시작! (${shownGames.length}/${GAMES.length})`}</small></div>
+          <div class="panel-title"><span>🎮 게임 고르기</span><span class="pt-right">${manager ? '<button type="button" class="btn btn-peach sm gm-open-btn" data-lobby="gamemanage">🎛️ 게임 관리</button>' : ''}<small>${S.mode === 'guest' ? '방장이 게임을 골라요!' : `탭해서 시작! (${shownGames.length}/${GAMES.length})`}</small></span></div>
           <div class="cat-chips" role="tablist" aria-label="게임 카테고리">
-            <button type="button" class="cat-chip ${cat === 'all' ? 'on' : ''}" data-lobby="cat" data-cat="all">전체 ${GAMES.length}</button>
+            <button type="button" class="cat-chip ${cat === 'all' ? 'on' : ''}" data-lobby="cat" data-cat="all">전체 ${visibleAll.length}</button>
             ${GAME_CATS.map((c) => `<button type="button" class="cat-chip ${cat === c ? 'on' : ''}" data-lobby="cat" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}
           </div>
+          ${!manager && disabled.length ? `<div class="hint-box gm-info-hint">🛠 지금 ${countDisabled(disabled)}개 게임은 관리자가 잠시 꺼 두었어요.</div>` : ''}
           <div class="games-grid">
-            ${shownGames.map((g) => {
+            ${shownGames.length ? shownGames.map((g) => {
               const persons = S.mode === 'local' ? localMembers().length : (S.online ? S.online.players.length : 0);
               const enough = persons >= g.minPlayers;
-              return `<button class="game-card ${S.mode === 'guest' ? 'locked' : ''} ${enough ? '' : 'need-more'}" data-game="${g.id}" ${S.mode === 'guest' ? 'disabled' : ''}>
-                <span class="gc-top"><span class="gc-emoji">${g.emoji}</span><span class="gc-tag">${g.minPlayers}~${g.maxPlayers}명${g.betting ? ' · 코인' : ''}</span>${g.badge ? `<span class="gc-new">${esc(g.badge)}</span>` : ''}</span>
+              const off = isDisabledGame(disabled, g.id);
+              return `<button class="game-card ${S.mode === 'guest' ? 'locked' : ''} ${enough ? '' : 'need-more'} ${off ? 'off' : ''}" data-game="${g.id}" ${S.mode === 'guest' ? 'disabled' : ''}>
+                <span class="gc-top"><span class="gc-emoji">${g.emoji}</span><span class="gc-tag">${g.minPlayers}~${g.maxPlayers}명${g.betting ? ' · 코인' : ''}</span>${off ? '<span class="gc-off">꺼짐</span>' : ''}${g.badge ? `<span class="gc-new">${esc(g.badge)}</span>` : ''}</span>
                 <span class="gc-name">${esc(g.name)}</span>
                 <span class="gc-desc">${esc(g.tagline)}</span>
               </button>`;
-            }).join('')}
+            }).join('') : '<div class="hint-box">🛠 지금은 이 카테고리에 켜져 있는 게임이 없어요.</div>'}
           </div>
         </section>
       </div>
@@ -334,6 +345,7 @@ function onLobbyClick(e) {
   else if (cmd === 'seat-remove') { S.local.seats = S.local.seats.filter((s) => s.id !== t.dataset.id); saveLocal(); renderLobby(); }
   else if (cmd === 'wallet') openWalletModal();
   else if (cmd === 'banker') { openWalletModal(); tryOpenBankerTab(); }
+  else if (cmd === 'gamemanage') { openGameManagerModal(); }
   else if (cmd === 'online-create') createOnlineRoom();
   else if (cmd === 'online-join') { const inp = $('#join-code-input'); const code = (inp ? inp.value : '').toUpperCase().replace(/[^A-Z0-9]/g, ''); if (code.length !== 6) { toast('방 코드 6자리를 입력해 주세요', 'warn'); return; } joinOnlineRoom(code); }
   else if (cmd === 'copy-link') copyText(roomInviteText(S.online.code), '초대 메시지(방 코드+링크)를 복사했어요! 카톡에 붙여넣으세요 📋');
@@ -472,12 +484,13 @@ function applyHostSnapshot(snap) {
   }
   if (snap.wins && typeof snap.wins === 'object') S.online.wins = snap.wins;
   if (snap.bankerId) S.online.bankerId = snap.bankerId;
+  if (Array.isArray(snap.disabledGames)) S.online.disabledGames = normalizeDisabled(snap.disabledGames, validGameIds());
 }
 
 function saveHostRoomSnap() {
   if (S.mode !== 'host' || !S.online) return;
   const a = wallet.getActive();
-  const snapshot = { players: S.online.players, wins: S.online.wins, bankerId: S.online.bankerId || 'host' };
+  const snapshot = { players: S.online.players, wins: S.online.wins, bankerId: S.online.bankerId || 'host', disabledGames: (S.online.disabledGames || []).slice() };
   saveRoom({
     code: S.online.code, role: 'host', name: a ? a.name : '방장', avatar: a ? a.emoji : '👑', handle: a ? a.handle : '',
     snapshot,
@@ -497,7 +510,7 @@ async function createOnlineRoom() {
   try {
     const { conn, joined } = await createRoomOverWs(api.getToken(), roomWsHandlers());
     const code = joined.room.code;
-    S.online = { code, conn: null, hostApi: null, guestApi: null, meId: 'host', players: [hostProfile()], wins: {}, bankerId: 'host', hostAccountId: joined.you.playerId };
+    S.online = { code, conn: null, hostApi: null, guestApi: null, meId: 'host', players: [hostProfile()], wins: {}, bankerId: 'host', hostAccountId: joined.you.playerId, disabledGames: S.disabledGames.slice() };
     S.mode = 'host'; S.tab = 'online'; S.session = null;
     attachHostConn(conn, joined);
     updateURL(code);
@@ -527,6 +540,7 @@ async function joinOnlineRoom(code) {
       const players = (Array.isArray(snap.players) ? snap.players : []).map((p) => (p.id === 'host' ? { ...hp, isHost: true, isBot: false, connected: true } : { ...p }));
       if (!players.some((p) => p.id === 'host')) players.unshift(hp);
       S.online = { code, conn: null, hostApi: null, guestApi: null, meId: 'host', players, wins: snap.wins || {}, bankerId: 'host', hostAccountId: joined.you.playerId };
+      if (Array.isArray(snap.disabledGames)) S.online.disabledGames = normalizeDisabled(snap.disabledGames, validGameIds());
       S.mode = 'host'; S.tab = 'online'; S.session = null; S.screen = 'lobby';
       attachHostConn(conn, joined);
       updateURL(code);
@@ -639,6 +653,7 @@ async function restoreSavedRoom(saved) {
       const players = (Array.isArray(snap.players) ? snap.players : []).map((p) => (p.id === 'host' ? { ...hp, isHost: true, isBot: false, connected: true } : { ...p }));
       if (!players.some((p) => p.id === 'host')) players.unshift(hp);
       S.online = { code: saved.code, conn: null, hostApi: null, guestApi: null, meId: 'host', players, wins: snap.wins || {}, bankerId: 'host', hostAccountId: joined.you.playerId };
+      if (Array.isArray(snap.disabledGames)) S.online.disabledGames = normalizeDisabled(snap.disabledGames, validGameIds());
       S.mode = 'host'; S.tab = 'online'; S.session = null; S.screen = 'lobby';
       attachHostConn(conn, joined);
       updateURL(saved.code);
@@ -666,6 +681,7 @@ async function restoreSavedRoom(saved) {
         const players = (Array.isArray(snap.players) ? snap.players : []).map((p) => (p.id === 'host' ? { ...hp, isHost: true, isBot: false, connected: true } : { ...p }));
         if (!players.some((p) => p.id === 'host')) players.unshift(hp);
         S.online = { code: saved.code, conn: null, hostApi: null, guestApi: null, meId: 'host', players, wins: snap.wins || {}, bankerId: 'host', hostAccountId: joined.you.playerId };
+        if (Array.isArray(snap.disabledGames)) S.online.disabledGames = normalizeDisabled(snap.disabledGames, validGameIds());
         S.mode = 'host'; S.tab = 'online'; S.session = null; S.screen = 'lobby';
         attachHostConn(conn, joined); updateURL(saved.code); saveHostRoomSnap(); renderLobby();
         return;
@@ -691,6 +707,7 @@ function publicRoom() {
     code: S.online.code, players: S.online.players, wins: S.online.wins,
     bankerId: S.online.bankerId || 'host',
     houseOpts: loadSavedOpts(GAME_BY_ID.gostop), // 은행장·규칙 금액은 방장 설정을 방에 동기화
+    disabledGames: (S.online.disabledGames || []).slice(), // fcr-v10: 은행장이 꺼 둔 게임 목록 — 방 전체 실시간 동기화
   };
 }
 function broadcastRoom() {
@@ -704,6 +721,15 @@ function applyRoom(room) {
   if (room.code) S.online.code = room.code;
   if (room.bankerId) S.online.bankerId = room.bankerId;
   if (room.houseOpts && typeof room.houseOpts === 'object') S.online.houseOpts = room.houseOpts;
+  if (Array.isArray(room.disabledGames)) {
+    const next = normalizeDisabled(room.disabledGames, validGameIds());
+    const cur = S.online.disabledGames || [];
+    if (JSON.stringify(cur) !== JSON.stringify(next)) {
+      S.online.disabledGames = next;
+      if (S.screen === 'lobby') renderLobbySafe();
+      renderGameManagerIfOpen();
+    }
+  }
 }
 function updateURL(code) { try { history.replaceState(null, '', `${location.pathname}?room=${code}`); } catch (e) { /* ignore */ } }
 function clearRoomParam() { try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ } }
@@ -836,8 +862,26 @@ function onHostData(peerId, msg) {
   }
   if (msg.t === 'chat') { receiveChat(msg); return; }
   if (msg.t === 'transfer') { hostHandleTransfer(peerId, msg); return; }
+  if (msg.t === 'gamesDisabled') {
+    // fcr-v10: 방의 은행장(손님)만 게임 켜기/끄기 변경 가능 — 방장이 대신 적용하고 방 전체에 방송
+    if (!isRoomBankerPid(peerId)) {
+      S.online.hostApi.send(peerId, { t: 'toast', text: '🏦 은행장만 게임을 켜고 끌 수 있어요', kind: 'warn' });
+      return;
+    }
+    const list = normalizeDisabled(msg.list, validGameIds());
+    S.online.disabledGames = list;
+    S.disabledGames = list.slice();
+    saveDisabled(localStorage, list);
+    broadcastRoom();
+    renderLobbySafe(); renderGameManagerIfOpen();
+    return;
+  }
   if (msg.t === 'rematch') {
     const s = S.session;
+    if (gameIsDisabled(s && s.gameId)) {
+      S.online.hostApi.send(peerId, { t: 'toast', text: DISABLED_MSG, kind: 'warn' });
+      return;
+    }
     if (s && s.state && s.state.phase === 'done') startGame(s.gameId, s.opts, { rematch: true });
     return;
   }
@@ -1141,6 +1185,143 @@ function tryOpenBankerTab() {
   renderWalletBody();
 }
 
+// ============================================================
+// 🎛️ 게임 관리 (fcr-v10) — 은행장(관리자)만 게임별 ON/OFF 스위치
+// ============================================================
+function validGameIds() { return GAMES.map((g) => g.id); }
+// 지금 이 화면(로컬/온라인 방)에 적용되는 꺼진 게임 목록
+function effectiveDisabled() {
+  if (S.mode !== 'local' && S.online) return S.online.disabledGames || [];
+  return S.disabledGames || [];
+}
+function gameIsDisabled(id) { return !!id && isDisabledGame(effectiveDisabled(), id); }
+// 게임을 켜고 끌 수 있는 사람: 온라인 방 방장 · 방 은행장 · (한 기기) 은행장 계정 · 서버 은행장
+function canManageGames() {
+  if (S.mode === 'host') return true;
+  if (S.mode === 'guest' && S.online) return onlineBankerId() === S.online.meId || isOnlineBanker();
+  if (srv.isOnline() && srv.isLoggedIn()) return srv.isServerBanker();
+  const a = wallet.getActive();
+  return !!(a && wallet.isBanker(a.id));
+}
+function managerPinAccount() {
+  if (srv.isOnline() && srv.isLoggedIn()) return null;   // 서버 계정 PIN은 로그인 때만 확인해요
+  if (S.mode === 'local') return wallet.getBanker();
+  return null;
+}
+// 온라인 방에서 이 참가자(pid)가 "방의 은행장"인지 — 서버 로그인 상태면 서버 은행장 계정, 오프라인이면 방 bankerId
+function isRoomBankerPid(pid) {
+  if (!pid || !S.online) return false;
+  if (srv.isOnline() && srv.isLoggedIn()) {
+    const bid = wallet.getBankerId();
+    if (!bid) return pid === 'host';
+    const p = S.online.players.find((x) => x.id === pid);
+    const accId = p ? playerAccountId(p) : (pid === 'host' ? S.online.hostAccountId : pid);
+    return accId === bid;
+  }
+  return (S.online.bankerId || 'host') === pid;
+}
+// 꺼진 게임 목록 저장 + 화면 반영 (+ 온라인 방이면 방 전체에 방송)
+function applyDisabledGames(next) {
+  const list = normalizeDisabled(next, validGameIds());
+  if (S.mode === 'local' && !canManageGames()) return { ok: false, error: '은행장만 게임을 켜고 끌 수 있어요' };
+  if (S.mode !== 'local' && S.online) {
+    if (S.mode === 'host') {
+      S.online.disabledGames = list;
+      S.disabledGames = list.slice();
+      saveDisabled(localStorage, list);
+      broadcastRoom();
+      renderLobbySafe(); renderGameManagerIfOpen();
+      return { ok: true, list };
+    }
+    if (S.mode === 'guest' && S.online.guestApi) {
+      if (!canManageGames()) return { ok: false, error: '은행장만 게임을 켜고 끌 수 있어요' };
+      S.online.guestApi.send({ t: 'gamesDisabled', list });
+      return { ok: true, pending: true, list };
+    }
+    return { ok: false, error: '권한이 없어요' };
+  }
+  S.disabledGames = list;
+  saveDisabled(localStorage, list);
+  renderLobbySafe(); renderGameManagerIfOpen();
+  return { ok: true, list };
+}
+function toggleGameDisabled(id) { return applyDisabledGames(toggleDisabled(effectiveDisabled(), id)); }
+
+function gameManagerModalHtml() {
+  const disabled = effectiveDisabled();
+  const offCount = countDisabled(disabled);
+  const rowHtml = (g) => {
+    const off = isDisabledGame(disabled, g.id);
+    return `<div class="gm-row ${off ? 'off' : ''}" data-gm-row="${esc(g.id)}">
+      <span class="gm-emoji">${g.emoji}</span>
+      <span class="gm-info"><b>${esc(g.name)}</b><i>${esc(g.cat)} · ${g.minPlayers}~${g.maxPlayers}명${g.badge ? ' · ' + esc(g.badge) : ''}</i></span>
+      <button type="button" class="gm-switch ${off ? '' : 'on'}" role="switch" aria-checked="${off ? 'false' : 'true'}" aria-label="${esc(g.name)} ${off ? '켜기' : '끄기'}" data-gm="toggle" data-id="${esc(g.id)}"><span class="gm-knob"></span><span class="gm-state">${off ? '꺼짐' : '켜짐'}</span></button>
+    </div>`;
+  };
+  let listHtml = '';
+  if (gmViewMode === 'cat') {
+    listHtml = GAME_CATS.map((cat) => {
+      const list = GAMES.filter((g) => g.cat === cat);
+      const offInCat = list.filter((g) => isDisabledGame(disabled, g.id)).length;
+      const allOff = offInCat === list.length;
+      return `<div class="gm-cat" data-gm-cat="${esc(cat)}">
+        <div class="gm-cat-head"><b>${esc(cat)}</b><small>${list.length}개 중 ${offInCat}개 꺼짐</small>
+          <button type="button" class="btn btn-ghost sm" data-gm="${allOff ? 'cat-on' : 'cat-off'}" data-cat="${esc(cat)}">${allOff ? '이 카테고리 모두 켜기' : '이 카테고리 모두 끄기'}</button></div>
+        ${list.map(rowHtml).join('')}
+      </div>`;
+    }).join('');
+  } else {
+    listHtml = `<div class="gm-list">${GAMES.map(rowHtml).join('')}</div>`;
+  }
+  return `
+    <div class="gm-head">
+      <div class="gm-count">켜진 게임 <b>${GAMES.length - offCount}</b> / ${GAMES.length} · 꺼진 게임 <b>${offCount}</b></div>
+      <div class="gm-quick">
+        <button type="button" class="btn btn-sage sm" data-gm="allon" ${offCount ? '' : 'disabled'}>✅ 모두 켜기</button>
+        <button type="button" class="btn btn-ghost sm" data-gm="view">${gmViewMode === 'cat' ? '📋 전체 목록으로' : '🗂 카테고리별 보기'}</button>
+      </div>
+      <div class="gm-note">🛠 꺼 둔 게임은 로비에서 숨겨지고 시작할 수 없어요. ${S.mode !== 'local' ? '온라인 방에서는 방장·은행장이 바꾸면 모든 폰 로비에 바로 반영돼요.' : '이 기기에 저장돼요(fcr_disabled_games_v1).'}</div>
+    </div>
+    ${listHtml}`;
+}
+
+function renderGameManagerIfOpen() {
+  if (!gmCtx || !gmCtx.body || !document.body.contains(gmCtx.body)) return;
+  gmCtx.render();
+}
+
+function openGameManagerModal(focusId = null) {
+  if (!canManageGames()) { toast('🏦 은행장만 게임을 켜고 끌 수 있어요', 'warn', 2400); return; }
+  const need = managerPinAccount();
+  if (need && need.pin && !gmVerified) {
+    modalPin([{ id: need.id, name: need.name }], () => { gmVerified = true; openGameManagerModal(focusId); });
+    return;
+  }
+  gmVerified = true;
+  const m = showModal({ title: '🎛️ 게임 관리', body: '<div id="gm-body"></div>', className: 'gm-modal', onClose: () => { gmCtx = null; gmVerified = false; } });
+  const body = m.body.querySelector('#gm-body');
+  const render = () => {
+    body.innerHTML = gameManagerModalHtml();
+    if (focusId) { const row = body.querySelector(`[data-gm-row="${focusId}"]`); if (row) row.classList.add('focus'); }
+  };
+  gmCtx = { body, render };
+  render();
+  body.onclick = (e) => {
+    const t = e.target.closest('[data-gm]'); if (!t || t.disabled) return;
+    const cmd = t.dataset.gm;
+    if (cmd === 'toggle') { toggleGameDisabled(t.dataset.id); render(); return; }
+    if (cmd === 'allon') { applyDisabledGames([]); render(); toast('✅ 모든 게임을 켰어요', 'good', 1600); return; }
+    if (cmd === 'view') { gmViewMode = gmViewMode === 'all' ? 'cat' : 'all'; render(); return; }
+    if (cmd === 'cat-off' || cmd === 'cat-on') {
+      const cat = t.dataset.cat;
+      const ids = GAMES.filter((g) => g.cat === cat).map((g) => g.id);
+      const cur = effectiveDisabled();
+      applyDisabledGames(cmd === 'cat-off' ? [...cur, ...ids] : cur.filter((id) => !ids.includes(id)));
+      render(); return;
+    }
+  };
+}
+
 function bankerPanelHtml() {
   const online = S.mode !== 'local';
   const iAmBanker = canUseBankerPanel();
@@ -1172,6 +1353,13 @@ function bankerPanelHtml() {
       ${bankerControl}
       ${iAmBanker ? '' : '<div class="hint-box warn">🔒 지금은 은행장만 조작할 수 있어요. 정산표·장부는 누구나 볼 수 있어요.</div>'}
     </div>
+    <section class="bank-card gm-bank-card">
+      <h4>🎛️ 게임 켜기/끄기 <small>은행장(관리자)만 — 꺼 둔 게임은 로비에서 숨겨져요</small></h4>
+      <div class="bank-fields">
+        <button type="button" class="btn btn-peach" data-bk="gamemanage" ${dis}>🎛️ 게임 관리 열기</button>
+        <div class="bank-note">지금 꺼진 게임 <b>${countDisabled(effectiveDisabled())}</b>개 / 전체 ${GAMES.length}개${online ? ' · 온라인 방은 방장·은행장이 바꾸면 모든 폰에 바로 반영돼요.' : ''}</div>
+      </div>
+    </section>
     <section class="bank-card">
       <h4>🪙 코인 지급 (발행) <small>은행에서 새 코인을 찍어 줘요</small></h4>
       <div class="bank-fields">
@@ -1320,6 +1508,7 @@ function onGuestBankApply(msg) {
 
 function handleBankClick(bt) {
   const cmd = bt.dataset.bk;
+  if (cmd === 'gamemanage') { openGameManagerModal(); return; }
   if (cmd === 'quick') {
     const inp = walletModalCtx.body.querySelector('#' + bt.dataset.for);
     if (inp) { inp.value = bt.dataset.amt; inp.focus(); }
@@ -1964,6 +2153,11 @@ function optionSummary(game, opts) {
 function openGameStartModal(gameId) {
   const game = GAME_BY_ID[gameId];
   if (!game) return;
+  if (gameIsDisabled(gameId)) {
+    if (canManageGames()) { toast('🛠 꺼 둔 게임이에요 — 게임 관리에서 다시 켤 수 있어요', 'info', 2400); openGameManagerModal(gameId); }
+    else toast(DISABLED_MSG, 'warn', 2800);
+    return;
+  }
   if (S.mode === 'guest') { toast('방장이 게임을 골라요! 잠시만 기다려 주세요 😊', 'info', 2600); return; }
   const opts = loadSavedOpts(game);
   const optDefs = game.options || [];
@@ -2053,6 +2247,8 @@ function requestStart(gameId, opts) {
 
 function startGame(gameId, opts = {}, meta = {}) {
   const game = GAME_BY_ID[gameId];
+  if (!game) return;
+  if (gameIsDisabled(gameId)) { toast(DISABLED_MSG, 'warn', 2800); return; }
   const membersAll = participants();
   const chosenBase = membersAll.slice(0, game.maxPlayers);
   if (chosenBase.length < game.minPlayers) { toast('인원이 부족해요!', 'warn'); return; }
@@ -2126,6 +2322,7 @@ function botDelay(s, st) {
   if (s && s.gameId === 'chosung') return 1100;
   if (s && s.gameId === 'liar') return 950;
   if (s && (s.gameId === 'minesweeper' || s.gameId === 'connect4')) return 820;
+  if (s && s.gameId === 'yutnori') return 700;
   return 780;
 }
 
@@ -2660,6 +2857,8 @@ const BOT_CHAT_LINES = [
   { re: /라이어|지목됐어요/, lines: ['수상한데? 👀', '바로 너야! 🕵️'] },
   { re: /정답!|초성|그림 완성/, lines: ['아 이거 알아! 🙋', '생각났다! ✨'] },
   { re: /나가리|무승부/, lines: ['아깝다 😭', '다음 판엔 이긴다!'] },
+  { re: /윷!|모! 한 번 더|빽도/, lines: ['윷이다!! 🐮', '모 나왔다! 🐴', '빽도라니 😱'] },
+  { re: /잡았다!|업기!|완주!/, lines: ['잡았다! 💥', '업어서 간다! 🏇', '완주! 🏁'] },
 ];
 const BOT_CHAT_IDLE = ['음... 🤔', '갑니다!', '기다려봐요~'];
 
@@ -2931,6 +3130,19 @@ function playGameSfx(gameId, prev, view) {
     if (has(/땡!|패스|아쉽게 못 맞혔어요/)) add('boop', 0);
     if (has(/번째 그림/)) add('flip', 0);
     if (doneNow) add('win', 80);
+  } else if (gameId === 'yutnori') {
+    // fcr-v10: 윷놀이 — 윷가락 결과 외침(도! 개! 걸! 윷! 모! 빽도!) · 잡았다! · 업기! · 완주
+    const rolled = (Number(view.rollSeq) || 0) > (Number(prev.rollSeq) || 0);
+    if (rolled && view.lastRoll) {
+      const lab = { do: '도!', gae: '개!', geol: '걸!', yut: '윷!', mo: '모!', backdo: '빽도!' }[view.lastRoll.result] || '';
+      add('slap', 0);
+      if (lab) add('say', 60, lab);
+      if (view.lastRoll.result === 'yut' || view.lastRoll.result === 'mo') add('special', 220);
+    }
+    if (has(/잡았다/)) { add('attack', 0); add('say', 120, '잡았다!'); }
+    if (has(/업기!|업혔어요/)) { add('ding', 0, 1); add('say', 140, '업기!'); }
+    if (has(/완주!/)) add('coin', 0);
+    if (doneNow) { add('win', 80); add('coinrain', 220); }
   }
   emitSfx(evs, SFX_GENERIC_VIB);
 }
@@ -3515,6 +3727,7 @@ window.__fcr = {
   S, wallet, GAME_BY_ID, GAMES, GAME_CATS, audio, srv, api,
   cycleSortMode, sortModeLabel,
   startGame, backToLobby, openGameStartModal, openWalletModal, openTransferModal, openBonusModal,
+  effectiveDisabled, gameIsDisabled, canManageGames, toggleGameDisabled, applyDisabledGames, openGameManagerModal, renderGameManagerIfOpen,
   hostBankOpApply, setBankerOnline, onGuestBankApply, onGuestGame, loadSavedOpts, saveOpts,
   localSync, hostSync, renderGameScreen, GOSTOP_PACE,
   createOnlineRoom, joinOnlineRoom, leaveOnlineRoom, restoreSavedRoom, saveHostRoomSnap,
