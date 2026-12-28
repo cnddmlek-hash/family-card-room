@@ -13,7 +13,6 @@ import { qrMatrix } from '../src/qr.js';
 import { HWATU, BONUS_CARDS, BONUS_IDS, goStopDeck, fullDeck48, fullDeck51, seotdaDeck20, getHwatu, isBonusCard, hwatuSVG, hwatuBackSVG } from '../src/hwatu.js';
 import { deck52, deck54, getCard, cardSVG, SUITS, RANK_LABEL } from '../src/cards.js';
 import { isPlayable, requiredSuit, attackVal, syncOneCard } from '../src/games/onecard.js';
-import { points } from '../src/games/yacht.js';
 import { isOpenCard, bestFive } from '../src/games/sevenpoker.js';
 import { msPlaceMines, msCountAdj, msNeighbors, msOpenCascade, MS_SIZES } from '../src/games/minesweeper.js';
 import { c4DropRow, c4WinLine, c4LegalCols, C4_ROWS, C4_COLS } from '../src/games/connect4.js';
@@ -2013,7 +2012,7 @@ function simulate(game, nPlayers, opts = {}) {
 
 // 일반 게임 설정
 const SIM_CONFIG = {
-  race:[{n:1},{n:20}],travel:[{n:2},{n:6,opts:{teams:'pair'}}],yacht:[{n:1},{n:6}],
+  race:[{n:1},{n:20}],travel:[{n:2},{n:6,opts:{teams:'pair'}}],
   flick:[{n:2},{n:4}],pool:[{n:2},{n:4}],croc:[{n:2},{n:20}],
   gostop: [{ n: 2 }, { n: 3 }, { n: 4 }, { n: 6 }],
   seotda: [{ n: 2 }, { n: 3 }, { n: 4 }],
@@ -2120,14 +2119,14 @@ for (const game of GAMES) {
   const v7 = mem.view(st7, 'p1');
   const hidden = v7.cards.filter((c) => !c.open && c.e !== null).length;
   check('뷰 살균: 짝맞추기 — 뒤집히지 않은 카드 미노출', hidden === 0);
-  // 두 장을 뒤졌다 틀리면: 1.2초 동안 두 장을 그대로 보여 주는 reveal 단계 → resolve 후 완전히 뒤집고 다음 사람으로
+  // 두 장을 뒤졌다 틀리면: 1.8초 동안 두 장을 그대로 보여 주는 reveal 단계 → resolve 후 완전히 뒤집고 다음 사람으로
   let mism = null;
   for (let i = 0; i < st7.cards.length && !mism; i++) for (let j = i + 1; j < st7.cards.length && !mism; j++) if (st7.cards[i].e !== st7.cards[j].e) mism = [i, j];
   mem.action(st7, 'p1', { type: 'flip', i: mism[0] });
   mem.action(st7, 'p1', { type: 'flip', i: mism[1] });
   const vr0 = mem.view(st7, 'p2');
   check('짝맞추기: 틀리면 phase reveal — 첫째·둘째 두 장 모두 그림이 보인다 (두번째 장 보여 주기)',
-    st7.phase === 'reveal' && st7.reveal && st7.reveal.a1 === mism[0] && st7.reveal.a2 === mism[1] && st7.revealMs === 1200
+    st7.phase === 'reveal' && st7.reveal && st7.reveal.a1 === mism[0] && st7.reveal.a2 === mism[1] && st7.revealMs === 1800
     && vr0.cards[mism[0]].open && vr0.cards[mism[0]].e === st7.cards[mism[0]].e && vr0.cards[mism[1]].open && vr0.cards[mism[1]].e === st7.cards[mism[1]].e
     && st7.log.some((l) => l.t.includes('틀렸어요')), JSON.stringify(st7.reveal));
   check('짝맞추기: reveal 동안 차례 고정·보드 잠금 (actorId null · flip 거부 · 미매칭 다른 카드는 여전히 비노출)',
@@ -2364,14 +2363,14 @@ for (const game of GAMES) {
 // ---------- 22. fcr-v9: 신규 게임 5종(지뢰찾기 배틀·사목·라이어 게임·초성 퀴즈·그림 퀴즈) + ⇄ 카드 정리 + 카테고리 ----------
 {
   // ---- 22-1. 카탈로그 18게임 · 카테고리 ----
-  eq('fcr-v10: 로비 게임 카탈로그 총 25게임', GAMES.length, 25);
+  eq('fcr-v10: 로비 게임 카탈로그 총 24게임', GAMES.length, 24);
   const newIds = ['minesweeper', 'connect4', 'liar', 'chosung', 'drawquiz', 'yutnori'];
   check('fcr-v9/v10: 신규 6종(지뢰찾기·사목·라이어·초성·그림 퀴즈·윷놀이) 등록 + NEW 배지',
     newIds.every((id) => GAME_BY_ID[id] && GAME_BY_ID[id].badge === 'NEW'), newIds.map((id) => [id, !!(GAME_BY_ID[id])]));
   const catCounts = {};
   for (const g of GAMES) catCounts[g.cat] = (catCounts[g.cat] || 0) + 1;
-  check('fcr-v10: 전 게임 카테고리 지정 (화투 2 · 트럼프 8 · 보드·퍼즐 10 · 파티·퀴즈 5)',
-    catCounts['화투'] === 2 && catCounts['트럼프'] === 8 && catCounts['보드·퍼즐'] === 10 && catCounts['파티·퀴즈'] === 5, catCounts);
+  check('fcr-v10: 전 게임 카테고리 지정 (화투 2 · 트럼프 8 · 보드·퍼즐 9 · 파티·퀴즈 5)',
+    catCounts['화투'] === 2 && catCounts['트럼프'] === 8 && catCounts['보드·퍼즐'] === 9 && catCounts['파티·퀴즈'] === 5, catCounts);
   check('fcr-v9: 신규 5종 인원/특성 (지뢰 1~4 · 사목 2 · 라이어 3~20 · 초성 1~20 · 그림 2~20)',
     GAME_BY_ID.minesweeper.minPlayers === 1 && GAME_BY_ID.minesweeper.maxPlayers === 4 &&
     GAME_BY_ID.connect4.minPlayers === 2 && GAME_BY_ID.connect4.maxPlayers === 2 &&
@@ -2604,8 +2603,8 @@ for (const game of GAMES) {
       guard = 0;
       while (st.phase === 'hint' && guard++ < 10) liar.action(st, liar.actorId(st), { type: 'hint', text: hintTexts[(guard - 1) % hintTexts.length] });
       const vH = liar.view(st, liarId);
-      check('라이어: 힌트 한 줄씩 입력 → 투표 단계 · 힌트 3개 모두에게 공개 · 라이어 화면에 제시어 여전히 없음',
-        st.phase === 'vote' && st.hints.length === 3 && vH.hints.length === 3 && vH.myWord === null && !JSON.stringify(vH).includes(word),
+      check('라이어: 힌트 한 줄씩 입력 → 투표 단계 · 3바퀴 힌트 9개 모두에게 공개 · 라이어 화면에 제시어 여전히 없음',
+        st.phase === 'vote' && st.hints.length === 9 && vH.hints.length === 9 && vH.myWord === null && !JSON.stringify(vH).includes(word),
         { ph: st.phase, hints: st.hints });
       guard = 0;
       while (st.phase === 'vote' && guard++ < 10) {
@@ -3064,37 +3063,37 @@ for (const game of GAMES) {
   }
 
   // ---- 23-13. 🎛️ 관리자(은행장) 게임별 ON/OFF — 저장 · 필터 · 차단 문구 ----
-  const ids25 = GAMES.map((g) => g.id);
+  const ids24 = GAMES.map((g) => g.id);
   eq('게임 관리: 차단 안내 문구', DISABLED_MSG, '현재 관리자가 잠시 꺼 둔 게임이에요');
   eq('게임 관리: 저장 키', DISABLED_KEY, 'fcr_disabled_games_v1');
-  eq('게임 관리: 목록 정리 — 중복 제거 · 없는 게임 id 제외 · GAMES 순서 유지', normalizeDisabled(['yutnori', 'gostop', 'yutnori', 'nope', '', null], ids25).join(','), 'gostop,yutnori');
-  check('게임 관리: 망가진 저장값·없는 게임은 빈 목록/무시', parseDisabled('{broken', ids25).length === 0 && parseDisabled(null, ids25).length === 0 && parseDisabled('["bogus"]', ids25).length === 0);
+  eq('게임 관리: 목록 정리 — 중복 제거 · 없는 게임 id 제외 · GAMES 순서 유지', normalizeDisabled(['yutnori', 'gostop', 'yutnori', 'nope', '', null], ids24).join(','), 'gostop,yutnori');
+  check('게임 관리: 망가진 저장값·없는 게임은 빈 목록/무시', parseDisabled('{broken', ids24).length === 0 && parseDisabled(null, ids24).length === 0 && parseDisabled('["bogus"]', ids24).length === 0);
   check('게임 관리: 켜기/끄기 토글 — 끄면 추가 · 다시 누르면 켜짐(제거)', (() => { const a = toggleDisabled([], 'yutnori'); const b = toggleDisabled(a, 'gostop'); const c = toggleDisabled(b, 'yutnori'); return a.join(',') === 'yutnori' && b.join(',') === 'yutnori,gostop' && c.join(',') === 'gostop'; })());
   eq('게임 관리: serializeDisabled — 중복 제거한 JSON 배열', serializeDisabled(['gostop', 'gostop', 'yutnori']), '["gostop","yutnori"]');
   {
     const fake = { data: {}, getItem(k) { return k in this.data ? this.data[k] : null; }, setItem(k, v) { this.data[k] = String(v); } };
     const off = ['yutnori', 'liar'];
-    check('게임 관리: localStorage 저장/불러오기 라운드트립 (불러올 때 GAMES 순서로 정리)', saveDisabled(fake, off) && fake.data[DISABLED_KEY] === '["yutnori","liar"]' && loadDisabled(fake, ids25).join(',') === 'liar,yutnori', fake.data);
-    check('게임 관리: 저장소가 없거나 망가져도 안전(빈 목록)', loadDisabled(null, ids25).length === 0 && loadDisabled({ getItem() { throw new Error('x'); } }, ids25).length === 0);
+    check('게임 관리: localStorage 저장/불러오기 라운드트립 (불러올 때 GAMES 순서로 정리)', saveDisabled(fake, off) && fake.data[DISABLED_KEY] === '["yutnori","liar"]' && loadDisabled(fake, ids24).join(',') === 'liar,yutnori', fake.data);
+    check('게임 관리: 저장소가 없거나 망가져도 안전(빈 목록)', loadDisabled(null, ids24).length === 0 && loadDisabled({ getItem() { throw new Error('x'); } }, ids24).length === 0);
   }
   {
     const off = ['yutnori', 'gostop'];
     const visible = visibleGames(GAMES, off, false);
     const allForManager = visibleGames(GAMES, off, true);
-    check('게임 관리: 일반 로비엔 꺼진 게임 숨김(25→23) · 은행장(관리자) 화면엔 전부 보임(꺼짐 배지용)',
-      visible.length === 23 && !visible.some((g) => g.id === 'yutnori' || g.id === 'gostop') && allForManager.length === 25 && countDisabled(off) === 2 && isDisabledGame(off, 'yutnori') && !isDisabledGame(off, 'liar'));
-    check('게임 관리: 꺼 둔 게임이 없으면 25개 모두 보임 · 모두 켜기(빈 목록)로 복구',
-      visibleGames(GAMES, [], false).length === 25 && visibleGames(GAMES, normalizeDisabled([], ids25), false).length === 25 && countDisabled([]) === 0);
+    check('게임 관리: 일반 로비엔 꺼진 게임 숨김(24→22) · 은행장(관리자) 화면엔 전부 보임(꺼짐 배지용)',
+      visible.length === 22 && !visible.some((g) => g.id === 'yutnori' || g.id === 'gostop') && allForManager.length === 24 && countDisabled(off) === 2 && isDisabledGame(off, 'yutnori') && !isDisabledGame(off, 'liar'));
+    check('게임 관리: 꺼 둔 게임이 없으면 24개 모두 보임 · 모두 켜기(빈 목록)로 복구',
+      visibleGames(GAMES, [], false).length === 24 && visibleGames(GAMES, normalizeDisabled([], ids24), false).length === 24 && countDisabled([]) === 0);
     const after = toggleDisabled(toggleDisabled(off, 'yutnori'), 'gostop');
-    check('게임 관리: 꺼진 두 게임을 하나씩 다시 켜면 빈 목록 → 로비 25개 복구',
-      after.length === 0 && visibleGames(GAMES, after, false).length === 25);
+    check('게임 관리: 꺼진 두 게임을 하나씩 다시 켜면 빈 목록 → 로비 24개 복구',
+      after.length === 0 && visibleGames(GAMES, after, false).length === 24);
   }
 }
 
 // ---------- fcr-v11 ----------
 {
   const p = makePlayers(2);
-  for (const id of ['race','travel','yacht','croc','flick','pool']) {
+  for (const id of ['race','travel','croc','flick','pool']) {
     const g = GAME_BY_ID[id], st = g.create(p, {balances:balancesFor(p,100000)});
     const a = g.bot(st), before = JSON.stringify(st);
     check(id+' 차례가 아닌 참가자와 오래된 입력 거부',
@@ -3106,13 +3105,30 @@ for (const game of GAMES) {
     g.action(s,player.id,{type:'stake',i:100});
     g.action(s,player.id,{type:'pick',i:2});
   }
-  check('경마 전원 동일 말 적중 또는 미적중 단일 정산',s.order.length===6&&new Set(s.order).size===6&&Object.values(s.result.deltas).every(d=>d===(s.order[0]===2?500:-100)));
+  check('경주 중 정산 대기와 변경 차단',s.phase==='reveal'&&!s.result&&!g.action(s,g.actorId(s),{type:'pick',i:1}).ok);
+  g.action(s,g.actorId(s),{type:'resolve'});
+  check('경마 전원 동일 말 적중 또는 미적중 단일 정산',s.order.length===6&&new Set(s.order).size===6&&Object.values(s.result.deltas).every(d=>d===(s.order[0]===2?Math.round(100*s.odds[2])-100:-100)));
+  const amounts=Array(6).fill(100);
+  const tickets=amounts.map((_,i)=>({id:'horse'+i,name:'선수'+i}));
+  const race=g.create(tickets,{balances:balancesFor(tickets,100)});
+  check('경마 모든 말의 컨디션과 배당 교체',race.condition.every((x,i)=>s.condition[i]!==x&&s.odds[i]!==race.odds[i]));
+  check('경마 승률 합계와 역배당',race.weights.reduce((a,b)=>a+b,0)===100&&race.weights.every((w,i)=>race.odds[i]===Math.round(970/w)/10));
+  const y=GAME_BY_ID.yutnori,ys=y.create(p,{}),yp=y.actorId(ys);
+  check('윷 힘 범위 검사', [0,-1,101,2.3,'90'].every(power=>!y.action(ys,yp,{type:'roll',power}).ok)&&!ys.lastRoll);
+  check('윷 힘 공개와 동기화',y.action(ys,yp,{type:'roll',power:87}).ok&&p.every(v=>y.view(ys,v.id).lastRoll.power===87));
+  tickets.forEach(({id},i)=>{
+    g.action(race,id,{type:'stake',i:100});
+    g.action(race,id,{type:'pick',i});
+  });
+  check('경마 경로 후진 없음',race.paths.every(path=>path.every((v,i)=>!i||v>path[i-1])));
+  g.action(race,g.actorId(race),{type:'resolve'});
+  check('경마 여섯 마리 중 1위만 배당 지급',tickets.every(({id},i)=>race.result.deltas[id]===(i===race.order[0]?Math.round(race.odds[i]*100)-100:-100)));
   const c=GAME_BY_ID.croc,t=c.create(p,{});
   check('악어 함정은 공개하지 않음',[null,...t.ids].every(id=>!Object.hasOwn(c.view(t,id),'secret')));
   c.action(t,p[0].id,{type:'tooth',i:t.secret});
+  check('악어 결과 대기 중 탈락 미공개 및 재입력 차단',t.phase==='reveal'&&!t.result&&!t.out.length&&!c.action(t,p[0].id,{type:'tooth',i:0}).ok);
+  c.action(t,p[0].id,{type:'resolve'});
   check('악어 함정 탈락과 생존자 우승',t.result.winners[0]===p[1].id);
-  check('요트와 풀하우스 구분',points([6,6,6,6,6])[11]===50 && points([3,3,3,2,2])[8]===13);
-  check('주사위 연속 점수',points([1,2,3,4,5])[10]===30 && points([2,3,4,5,5])[9]===15);
   const w=GAME_BY_ID.travel,u=w.create(makePlayers(4),{teams:'pair'});
   check('도시 팀전과 거래 순서',u.team && !w.action(u,u.ids[0],{type:'buy'}).ok);
   for(const id of ['pool','flick']){
@@ -3124,6 +3140,47 @@ for (const game of GAMES) {
   }
   const seven=deck52().slice(0,7),ev=evaluate7(seven),five=bestFive(seven,ev);
   check('세븐포커 공개 패 7장 중 기존 족보와 같은 5장 강조',five.length===5&&compareEval(ev,evaluate7(five))===0);
+}
+// 호텔 투어 회귀 검사
+{
+  const game=GAME_BY_ID.travel;
+  const t=game.create(makePlayers(3),{});
+  const act=a=>game.action(t,game.actorId(t),a).ok;
+  const orig=Math.random;
+  try {
+    Math.random=()=>0;
+    act({type:'roll'});
+    check('호텔 투어 · 빈 도시에서 호텔 직접 구입',t.offer===2 && act({type:'build',i:2,level:3}) && t.cash[0]===970 && t.level[2]===3);
+    t.cur=1;act({type:'roll'});
+    check('호텔 투어 · 방문자에게 임대료 475 부과',t.cash[0]===1445&&t.cash[1]===1125);
+    t.cur=0;t.pos[0]=2;act({type:'roll'});act({type:'build',i:4,level:0});
+    check('호텔 투어 · 증축은 차액만 지불',act({type:'build',i:4,level:2})&&t.cash[0]===1005);
+    t.fest=2;t.cur=2;t.cash[2]=2000;act({type:'roll'});
+    check('호텔 투어 · 축제와 구역 효과 합산',t.cash[2]===575&&t.payment===1425);
+  } finally { Math.random=orig; }
+}
+// V13 · 마지막 힌트 전에는 투표할 수 없다
+for(const rounds of [2,3]){
+  const g=GAME_BY_ID.liar,t=g.create(makePlayers(4),{hintRounds:rounds});
+  for(let i=0;i<4;i++)g.action(t,g.actorId(t),{type:'confirm'});
+  let ok=true;
+  for(let k=0;k<4*rounds;k++){
+    const pid=g.actorId(t);
+    ok=ok && t.phase==='hint' && t.hintLap===1+Math.floor(k/4) && !g.action(t,pid,{type:'vote',target:t.ids[0]}).ok;
+    g.action(t,pid,{type:'hint',text:'단서'+k});
+  }
+  check('라이어 4인 '+rounds+'바퀴 후 투표 및 각자 동일 횟수',ok&&t.phase==='vote'&&t.ids.every(id=>t.hints.filter(h=>h.pid===id).length===rounds));
+}
+{
+  const g=GAME_BY_ID.croc,t=g.create(makePlayers(6),{});
+  const counts=[];
+  while(t.phase!=='done'){
+    counts.push(t.count);
+    const pid=g.actorId(t);
+    g.action(t,pid,{type:'tooth',i:t.secret});
+    g.action(t,pid,{type:'resolve'});
+  }
+  check('악어 6인전 탈락 때마다 이빨 축소, 최소 6개',counts.join(',')==='12,10,8,6,6');
 }
 // ---------- 결과 공개 ----------
 const summary = { total: results.length, passed: results.length - failed, failed, results };

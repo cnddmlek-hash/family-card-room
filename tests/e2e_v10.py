@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """놀이방 fcr-v10 E2E
 1) 로컬(?server=off, 390×844)
-   - 로비 25게임 카드 + NEW 배지 6종(윷놀이 포함) + 카테고리 칩(전체 25 · 화투 · 트럼프 · 보드·퍼즐 · 파티·퀴즈) 필터
+   - 로비 24게임 카드 + NEW 배지 6종(윷놀이 포함) + 카테고리 칩(전체 24 · 화투 · 트럼프 · 보드·퍼즐 · 파티·퀴즈) 필터
    - 🪵 전통 윷놀이 UI: 29칸 윷판 SVG · 윷가락 던지기 · 윷→한 번 더→도 결과 누적 · 결과 칩 선택 ·
      말·도착 칸 하이라이트·탭 이동 · 봇 응수 · 완주/결과 모달/코인 정산 · 390px 넘침 0 · 콘솔 에러 0 + 스크린샷
-   - 🎛️ 관리자(은행장) 게임 ON/OFF: 로비 '게임 관리' 버튼 · PIN 확인 · 25개 스위치 · 끄기 → 로비 '꺼짐' 배지 ·
+   - 🎛️ 관리자(은행장) 게임 ON/OFF: 로비 '게임 관리' 버튼 · PIN 확인 · 24개 스위치 · 끄기 → 로비 '꺼짐' 배지 ·
      다시 켜기 → 복구 · 카테고리별 보기/카테고리 모두 끄기 · 모두 켜기 · 비관리자 제어 불가(버튼 없음·모달 차단·시작 차단·토글 거부)
 2) 온라인 방(임시 card-room-server + 폰 2대):
    - 방장(은행장)이 끈 게임을 손님 폰 로비에 실시간 반영(숨김) · 손님 비관리자는 토글 거부 · 시작 차단
@@ -162,7 +162,7 @@ try:
         b = p.chromium.launch()
 
         # ============================================================
-        # 1) 로컬: 로비 25게임 · 🪵 윷놀이 · 🎛️ 관리자 게임 ON/OFF
+        # 1) 로컬: 로비 24게임 · 🪵 윷놀이 · 🎛️ 관리자 게임 ON/OFF
         # ============================================================
         ctxL, L = new_page(b, 'L')
         L.goto(BASE + '?server=off')
@@ -177,22 +177,22 @@ try:
         me_id = next(s['id'] for s in seats if not s['bot'])
         check('로컬: 가족 1명 + AI 봇 3명 = 4명 자리', len(seats) == 4 and sum(1 for s in seats if s['bot']) == 3, seats)
 
-        # --- 1-1. 로비 25게임 · NEW 배지 · 카테고리 칩 ---
+        # --- 1-1. 로비 24게임 · NEW 배지 · 카테고리 칩 ---
         lobby = L.locator('#screen').inner_text()
         cards = L.locator('.game-card').count()
         new6_ok = all(L.locator(f'.game-card[data-game="{gid}"] .gc-new').count() == 1 for gid in ['minesweeper', 'connect4', 'liar', 'chosung', 'drawquiz', 'yutnori'])
-        check('로비: 게임 카드 25개 · "25가지" 문구 · 윷놀이 포함 NEW 배지 6종', cards == 25 and '25가지' in lobby and new6_ok, {'cards': cards, 'new6': new6_ok})
+        check('로비: 게임 카드 24개 · "24가지" 문구 · 윷놀이 포함 NEW 배지 6종', cards == 24 and '24가지' in lobby and new6_ok, {'cards': cards, 'new6': new6_ok})
         ycard = L.locator('.game-card[data-game="yutnori"]')
         check('로비: 🪵 윷놀이 카드 (2~4명 · 이름 · 한 줄 설명)', ycard.count() == 1 and '윷놀이' in ycard.inner_text() and '2~4명' in ycard.inner_text() and '윷판' in ycard.inner_text(), ycard.inner_text() if ycard.count() else 'none')
         chips = [t.strip() for t in L.locator('.cat-chips .cat-chip').all_inner_texts()]
-        check('로비: 카테고리 칩 5개 (전체 25 · 화투 · 트럼프 · 보드·퍼즐 · 파티·퀴즈)', chips == ['전체 25', '화투', '트럼프', '보드·퍼즐', '파티·퀴즈'], chips)
+        check('로비: 카테고리 칩 5개 (전체 24 · 화투 · 트럼프 · 보드·퍼즐 · 파티·퀴즈)', chips == ['전체 24', '화투', '트럼프', '보드·퍼즐', '파티·퀴즈'], chips)
         cat_counts = {}
-        for cat, expect in [('화투', 2), ('트럼프', 8), ('보드·퍼즐', 10), ('파티·퀴즈', 5), ('전체 25', 25)]:
+        for cat, expect in [('화투', 2), ('트럼프', 8), ('보드·퍼즐', 9), ('파티·퀴즈', 5), ('전체 24', 24)]:
             L.locator(f'.cat-chips .cat-chip:has-text("{cat}")').first.click(); L.wait_for_timeout(140)
             cat_counts[cat] = L.locator('.game-card').count()
-        check('로비: 카테고리 칩 필터 — 화투 2 · 트럼프 8 · 보드·퍼즐 10 · 파티·퀴즈 5 · 전체 25',
-              cat_counts == {'화투': 2, '트럼프': 8, '보드·퍼즐': 10, '파티·퀴즈': 5, '전체 25': 25}, cat_counts)
-        no_overflow(L, '로비 25게임')
+        check('로비: 카테고리 칩 필터 — 화투 2 · 트럼프 8 · 보드·퍼즐 9 · 파티·퀴즈 5 · 전체 24',
+              cat_counts == {'화투': 2, '트럼프': 8, '보드·퍼즐': 9, '파티·퀴즈': 5, '전체 24': 24}, cat_counts)
+        no_overflow(L, '로비 24게임')
 
         # --- 1-2. 🪵 전통 윷놀이 (패스 앤 플레이) ---
         modal = start_game_ui(L, 'yutnori')
@@ -222,7 +222,7 @@ try:
 
         # 결정적 던지기 — Math.random 고정: 1차 윷(4개 모두 등) → 한 번 더 → 2차 도(표시 없는 가락 하나만 배)
         L.evaluate("""() => { window.__yutMr = Math.random; window.__yutSeq = [0.9, 0.9, 0.9, 0.9]; Math.random = () => (window.__yutSeq.length ? window.__yutSeq.shift() : 0.9); }""")
-        L.locator('#game-root .yut-roll-btn').click(); L.wait_for_timeout(260)
+        L.locator('#game-root .yut-roll-btn').click(); L.wait_for_timeout(1400)
         r1 = L.evaluate("""() => { const s = window.__fcr.S.session; const st = s.state; const lr = st.lastRoll || {};
           return { pending: st.pending.slice(), again: st.again, last: lr.result, sticks: lr.sticks,
             roundSticks: document.querySelectorAll('#game-root .yut-stick.round').length,
@@ -233,7 +233,7 @@ try:
         check('윷놀이: [윷 던지기] → 윷(4개 모두 등) · 결과 배열에 추가 · 윷가락 4개 그래픽 · "한 번 더 던지기" 버튼',
               r1['pending'] == ['yut'] and r1['again'] is True and r1['last'] == 'yut' and r1['roundSticks'] == 4 and '한 번 더' in r1['rollbtn'] and '윷' in r1['label'] and r1['chips'] == 1 and '한 번 더' in r1['log'], r1)
         L.evaluate("() => { window.__yutSeq = [0.9, 0.1, 0.9, 0.9]; }")
-        L.locator('#game-root .yut-roll-btn').click(); L.wait_for_timeout(260)
+        L.locator('#game-root .yut-roll-btn').click(); L.wait_for_timeout(1400)
         r2 = L.evaluate("""() => { const s = window.__fcr.S.session; const st = s.state;
           return { pending: st.pending.slice(), again: st.again, last: st.lastRoll.result,
             rollbtn: document.querySelectorAll('#game-root .yut-roll-btn').length,
@@ -330,8 +330,8 @@ try:
           allon: document.querySelectorAll('.gm-modal [data-gm="allon"]').length,
           view: (document.querySelector('.gm-modal [data-gm="view"]') || {}).textContent || '',
           names: [...document.querySelectorAll('.gm-modal .gm-info b')].map((e) => e.textContent) })""")
-        check('게임 관리 모달: 25개 게임 스위치 전부 ON · "켜진 게임 25 / 25 · 꺼진 게임 0" · 모두 켜기 / 카테고리별 보기 버튼 · 윷놀이 포함',
-              okgm and gm0['rows'] == 25 and gm0['on'] == 25 and gm0['checked'] == 25 and '25' in gm0['count'] and '0' in gm0['count'] and gm0['allon'] == 1 and '카테고리별 보기' in gm0['view'] and '윷놀이' in gm0['names'], gm0)
+        check('게임 관리 모달: 24개 게임 스위치 전부 ON · "켜진 게임 24 / 24 · 꺼진 게임 0" · 모두 켜기 / 카테고리별 보기 버튼 · 윷놀이 포함',
+              okgm and gm0['rows'] == 24 and gm0['on'] == 24 and gm0['checked'] == 24 and '24' in gm0['count'] and '0' in gm0['count'] and gm0['allon'] == 1 and '카테고리별 보기' in gm0['view'] and '윷놀이' in gm0['names'], gm0)
         L.wait_for_timeout(200)
         L.screenshot(path=os.path.join(OUT, 'v10-game-manager.png'))
 
@@ -346,14 +346,14 @@ try:
           cards: document.querySelectorAll('.game-card').length })""")
         check('게임 관리: 윷놀이 스위치 OFF → localStorage(fcr_disabled_games_v1)에 저장 · 행 꺼짐 · 로비 카드 "꺼짐" 배지(은행장 화면)',
               gm1['stored'] == '["yutnori"]' and gm1['rowOff'] and gm1['aria'] == 'false' and gm1['stateTxt'] == '꺼짐' and '꺼진 게임' in gm1['count'] and
-              gm1['lobbyCard'] and gm1['lobbyCard']['off'] and '꺼짐' in gm1['lobbyCard']['txt'] and gm1['cards'] == 25, gm1)
+              gm1['lobbyCard'] and gm1['lobbyCard']['off'] and '꺼짐' in gm1['lobbyCard']['txt'] and gm1['cards'] == 24, gm1)
         # 다시 켜기 → 복구
         L.locator('.gm-row[data-gm-row="yutnori"] .gm-switch').click(); L.wait_for_timeout(240)
         gm2 = L.evaluate("""() => ({ stored: localStorage.getItem('fcr_disabled_games_v1'),
           on: document.querySelector('.gm-row[data-gm-row="yutnori"] .gm-switch').classList.contains('on'),
           off: !!document.querySelector('.game-card[data-game="yutnori"].off'), count: document.querySelector('.gm-modal .gm-count').textContent })""")
-        check('게임 관리: 다시 누르면 켜짐 → 저장 목록 [] · 로비 카드 "꺼짐" 배지 사라짐 · 25/25 복구',
-              gm2['stored'] == '[]' and gm2['on'] and not gm2['off'] and '25' in gm2['count'], gm2)
+        check('게임 관리: 다시 누르면 켜짐 → 저장 목록 [] · 로비 카드 "꺼짐" 배지 사라짐 · 24/24 복구',
+              gm2['stored'] == '[]' and gm2['on'] and not gm2['off'] and '24' in gm2['count'], gm2)
 
         # 끄고 닫아서 로비에서 확인 → 꺼진 카드 탭(은행장) → 게임 관리 모달
         L.locator('.gm-row[data-gm-row="gostop"] .gm-switch').click(); L.wait_for_timeout(220)
@@ -362,7 +362,7 @@ try:
           off: document.querySelectorAll('.game-card.off').length,
           gostop: (() => { const c = document.querySelector('.game-card[data-game="gostop"]'); return c ? { off: c.classList.contains('off'), txt: c.innerText } : null; })(),
           hint: (document.querySelector('.gm-info-hint') || {}).textContent || '' })""")
-        check('게임 관리: 모달 닫은 은행장 로비 — 25개 모두 보이고 고스톱만 "꺼짐" 반투명 배지', lo1['cards'] == 25 and lo1['off'] == 1 and lo1['gostop']['off'] and '꺼짐' in lo1['gostop']['txt'] and not lo1['hint'], lo1)
+        check('게임 관리: 모달 닫은 은행장 로비 — 24개 모두 보이고 고스톱만 "꺼짐" 반투명 배지', lo1['cards'] == 24 and lo1['off'] == 1 and lo1['gostop']['off'] and '꺼짐' in lo1['gostop']['txt'] and not lo1['hint'], lo1)
         L.locator('.game-card[data-game="gostop"]').click(); L.wait_for_timeout(280)
         if L.locator('.pin-input').count():
             pins = L.locator('.pin-input')
@@ -383,21 +383,21 @@ try:
           catNames: [...document.querySelectorAll('.gm-modal .gm-cat-head b')].map((e) => e.textContent),
           hwBtn: (document.querySelector('.gm-modal .gm-cat[data-gm-cat="화투"] [data-gm]') || {}).textContent || '',
           viewBtn: (document.querySelector('.gm-modal [data-gm="view"]') || {}).textContent || '', rows: document.querySelectorAll('.gm-modal .gm-row').length })""")
-        check('게임 관리: 카테고리별 보기 — 4개 묶음(화투·트럼프·보드·퍼즐·파티·퀴즈) · 카테고리 모두 끄기 버튼 · 전체 목록으로 버튼 · 25행 유지',
-              gm3['cats'] == 4 and gm3['catNames'] == ['화투', '트럼프', '보드·퍼즐', '파티·퀴즈'] and '모두 끄기' in gm3['hwBtn'] and '전체 목록' in gm3['viewBtn'] and gm3['rows'] == 25, gm3)
+        check('게임 관리: 카테고리별 보기 — 4개 묶음(화투·트럼프·보드·퍼즐·파티·퀴즈) · 카테고리 모두 끄기 버튼 · 전체 목록으로 버튼 · 24행 유지',
+              gm3['cats'] == 4 and gm3['catNames'] == ['화투', '트럼프', '보드·퍼즐', '파티·퀴즈'] and '모두 끄기' in gm3['hwBtn'] and '전체 목록' in gm3['viewBtn'] and gm3['rows'] == 24, gm3)
         L.locator('.gm-modal .gm-cat[data-gm-cat="화투"] [data-gm="cat-off"]').click(); L.wait_for_timeout(260)
         gm4 = L.evaluate("""() => ({ stored: localStorage.getItem('fcr_disabled_games_v1'),
           hwOff: [...document.querySelectorAll('.gm-modal .gm-cat[data-gm-cat="화투"] .gm-row')].map((r) => r.classList.contains('off')),
           count: document.querySelector('.gm-modal .gm-count').textContent,
           lobbyOff: [...document.querySelectorAll('.game-card.off')].map((c) => c.dataset.game) })""")
-        check('게임 관리: "화투 카테고리 모두 끄기" → 고스톱·섯다 꺼짐 (켜진 게임 23 / 25 · 꺼진 게임 2) · 로비·저장 반영',
-              json.loads(gm4['stored']) == ['gostop', 'seotda'] and gm4['hwOff'] == [True, True] and '23' in gm4['count'] and '꺼진 게임 2' in gm4['count'] and set(gm4['lobbyOff']) == {'gostop', 'seotda'}, gm4)
+        check('게임 관리: "화투 카테고리 모두 끄기" → 고스톱·섯다 꺼짐 (켜진 게임 22 / 24 · 꺼진 게임 2) · 로비·저장 반영',
+              json.loads(gm4['stored']) == ['gostop', 'seotda'] and gm4['hwOff'] == [True, True] and '22' in gm4['count'] and '꺼진 게임 2' in gm4['count'] and set(gm4['lobbyOff']) == {'gostop', 'seotda'}, gm4)
         L.locator('.gm-modal [data-gm="allon"]').click(); L.wait_for_timeout(260)
         gm5 = L.evaluate("""() => ({ stored: localStorage.getItem('fcr_disabled_games_v1'),
           on: document.querySelectorAll('.gm-modal .gm-switch.on').length, count: document.querySelector('.gm-modal .gm-count').textContent,
           lobbyOff: document.querySelectorAll('.game-card.off').length })""")
-        check('게임 관리: "✅ 모두 켜기" → 25개 모두 켜짐 · 저장 목록 [] · 로비 꺼짐 배지 0',
-              gm5['stored'] == '[]' and gm5['on'] == 25 and '25' in gm5['count'] and gm5['lobbyOff'] == 0, gm5)
+        check('게임 관리: "✅ 모두 켜기" → 24개 모두 켜짐 · 저장 목록 [] · 로비 꺼짐 배지 0',
+              gm5['stored'] == '[]' and gm5['on'] == 24 and '24' in gm5['count'] and gm5['lobbyOff'] == 0, gm5)
         # 다시 전체 목록으로 돌아가서 닫기
         L.locator('.gm-modal [data-gm="view"]').click(); L.wait_for_timeout(200)
         L.locator('.gm-modal [data-close]').click(); L.wait_for_timeout(220)
@@ -412,8 +412,8 @@ try:
           gostop: document.querySelectorAll('.game-card[data-game="gostop"]').length,
           hint: (document.querySelector('.gm-info-hint') || {}).textContent || '',
           canManage: window.__fcr.canManageGames() })""")
-        check('비관리자 로비: 게임 관리 버튼 없음 · 꺼진 게임(고스톱) 숨김 → 카드 24개 · "관리자가 잠시 꺼 두었어요" 안내',
-              nm0['active'] == '수아' and nm0['banker'] == '나비' and nm0['gmBtn'] == 0 and nm0['cards'] == 24 and nm0['gostop'] == 0 and '1개 게임은 관리자가 잠시 꺼 두었어요' in nm0['hint'] and nm0['canManage'] is False, nm0)
+        check('비관리자 로비: 게임 관리 버튼 없음 · 꺼진 게임(고스톱) 숨김 → 카드 23개 · "관리자가 잠시 꺼 두었어요" 안내',
+              nm0['active'] == '수아' and nm0['banker'] == '나비' and nm0['gmBtn'] == 0 and nm0['cards'] == 23 and nm0['gostop'] == 0 and '1개 게임은 관리자가 잠시 꺼 두었어요' in nm0['hint'] and nm0['canManage'] is False, nm0)
         L.evaluate("() => window.__fcr.openGameStartModal('gostop')"); L.wait_for_timeout(240)
         nm1 = L.evaluate("""() => ({ startModal: document.querySelectorAll('.start-modal').length, gmModal: document.querySelectorAll('.gm-modal').length,
           toast: (document.querySelector('#toast-root') || document).innerText })""")
@@ -434,7 +434,7 @@ try:
         L.evaluate("() => window.__fcr.wallet.setActive('나비')"); L.wait_for_timeout(260)
         nm4 = L.evaluate("""() => ({ active: window.__fcr.wallet.getActive().name, gmBtn: document.querySelectorAll('[data-lobby="gamemanage"]').length,
           off: document.querySelectorAll('.game-card.off').length, cards: document.querySelectorAll('.game-card').length })""")
-        check('은행장 계정으로 복귀 → 게임 관리 버튼·꺼짐 배지 다시 표시(25장)', nm4['active'] == '나비' and nm4['gmBtn'] == 1 and nm4['off'] == 1 and nm4['cards'] == 25, nm4)
+        check('은행장 계정으로 복귀 → 게임 관리 버튼·꺼짐 배지 다시 표시(24장)', nm4['active'] == '나비' and nm4['gmBtn'] == 1 and nm4['off'] == 1 and nm4['cards'] == 24, nm4)
         L.evaluate("() => window.__fcr.toggleGameDisabled('gostop')"); L.wait_for_timeout(200)
         check('정리: 고스톱 다시 켜기 → 저장 목록 []', L.evaluate("() => localStorage.getItem('fcr_disabled_games_v1')") == '[]')
 
@@ -493,16 +493,16 @@ try:
         # --- 2-2. 방장 A가 윷놀이 끄기 → B(관리자 뷰)·C(일반 로비) 실시간 반영 ---
         A.locator('[data-lobby="gamemanage"]').click(); A.wait_for_timeout(300)
         okA = wait_fn(A, "() => !!document.querySelector('.gm-modal #gm-body .gm-row')", 5000)
-        check('온라인: 서버 로그인 상태 — PIN 창 없이 게임 관리 모달 · 25개 스위치 ON',
-              okA and A.locator('.pin-input').count() == 0 and A.locator('.gm-modal .gm-row').count() == 25 and A.locator('.gm-modal .gm-switch.on').count() == 25)
+        check('온라인: 서버 로그인 상태 — PIN 창 없이 게임 관리 모달 · 24개 스위치 ON',
+              okA and A.locator('.pin-input').count() == 0 and A.locator('.gm-modal .gm-row').count() == 24 and A.locator('.gm-modal .gm-switch.on').count() == 24)
         A.locator('.gm-row[data-gm-row="yutnori"] .gm-switch').click(); A.wait_for_timeout(300)
-        okC2 = wait_fn(C, "() => (window.__fcr.S.online.disabledGames || []).includes('yutnori') && document.querySelectorAll('.game-card').length === 24 && !document.querySelector('.game-card[data-game=\"yutnori\"]')", 7000)
+        okC2 = wait_fn(C, "() => (window.__fcr.S.online.disabledGames || []).includes('yutnori') && document.querySelectorAll('.game-card').length === 23 && !document.querySelector('.game-card[data-game=\"yutnori\"]')", 7000)
         okB2 = wait_fn(B, "() => (window.__fcr.S.online.disabledGames || []).includes('yutnori') && !!document.querySelector('.game-card[data-game=\"yutnori\"].off')", 7000)
         c1 = C.evaluate("""() => ({ disabled: window.__fcr.S.online.disabledGames, cards: document.querySelectorAll('.game-card').length,
           yut: document.querySelectorAll('.game-card[data-game="yutnori"]').length, hint: (document.querySelector('.gm-info-hint') || {}).textContent || '',
           gmBtn: document.querySelectorAll('[data-lobby="gamemanage"]').length })""")
-        check('온라인 동기화: 방장이 윷놀이 OFF → 일반 손님 C 로비에서 실시간 숨김(24개)·안내 · 은행장 B는 25개 + 윷놀이 "꺼짐" 배지',
-              okC2 and okB2 and c1['cards'] == 24 and c1['yut'] == 0 and '1개 게임은 관리자가 잠시 꺼 두었어요' in c1['hint'] and c1['gmBtn'] == 0, {'c1': c1, 'okC2': okC2, 'okB2': okB2})
+        check('온라인 동기화: 방장이 윷놀이 OFF → 일반 손님 C 로비에서 실시간 숨김(23개)·안내 · 은행장 B는 24개 + 윷놀이 "꺼짐" 배지',
+              okC2 and okB2 and c1['cards'] == 23 and c1['yut'] == 0 and '1개 게임은 관리자가 잠시 꺼 두었어요' in c1['hint'] and c1['gmBtn'] == 0, {'c1': c1, 'okC2': okC2, 'okB2': okB2})
         C.evaluate("() => window.__fcr.openGameStartModal('yutnori')"); C.wait_for_timeout(240)
         c2 = C.evaluate("""() => ({ startModal: document.querySelectorAll('.start-modal').length, toast: (document.querySelector('#toast-root') || document).innerText })""")
         check('온라인: C가 꺼진 윷놀이 시작 시도 → "현재 관리자가 잠시 꺼 둔 게임이에요" · 시작 모달 안 열림',
@@ -515,26 +515,26 @@ try:
         check('온라인: 손님 C(비관리자) 토글 시도 → 거부 · 방 상태는 그대로 [yutnori]', c4.get('ok') is False and '은행장만' in (c4.get('error') or '') and a1['disabled'] == ['yutnori'], {'c4': c4, 'A': a1})
         # A: 모두 켜기 → 되돌림
         A.locator('.gm-modal [data-gm="allon"]').click(); A.wait_for_timeout(300)
-        okC3 = wait_fn(C, "() => (window.__fcr.S.online.disabledGames || []).length === 0 && document.querySelectorAll('.game-card').length === 25 && !!document.querySelector('.game-card[data-game=\"yutnori\"]')", 7000)
-        check('온라인 동기화: 방장 "모두 켜기" → 손님 C 로비 25개·윷놀이 카드 복구', okC3)
+        okC3 = wait_fn(C, "() => (window.__fcr.S.online.disabledGames || []).length === 0 && document.querySelectorAll('.game-card').length === 24 && !!document.querySelector('.game-card[data-game=\"yutnori\"]')", 7000)
+        check('온라인 동기화: 방장 "모두 켜기" → 손님 C 로비 24개·윷놀이 카드 복구', okC3)
         A.locator('.gm-modal [data-close]').click(); A.wait_for_timeout(240)
 
         # --- 2-3. 손님 은행장 B가 토글 → 방장이 대신 적용·방송 → 전 참가자 로비 반영 ---
         B.locator('[data-lobby="gamemanage"]').click(); B.wait_for_timeout(320)
         okB3 = wait_fn(B, "() => !!document.querySelector('.gm-modal #gm-body .gm-row')", 5000)
-        check('온라인: 손님 은행장 B — 게임 관리 모달 열림(25행 전부 ON)', okB3 and B.locator('.gm-modal .gm-row').count() == 25 and B.locator('.gm-modal .gm-switch.on').count() == 25)
+        check('온라인: 손님 은행장 B — 게임 관리 모달 열림(24행 전부 ON)', okB3 and B.locator('.gm-modal .gm-row').count() == 24 and B.locator('.gm-modal .gm-switch.on').count() == 24)
         B.locator('.gm-row[data-gm-row="chosung"] .gm-switch').click(); B.wait_for_timeout(450)
         okA2 = wait_fn(A, "() => (window.__fcr.S.online.disabledGames || []).includes('chosung') && !!document.querySelector('.game-card[data-game=\"chosung\"].off')", 7000)
-        okC4 = wait_fn(C, "() => (window.__fcr.S.online.disabledGames || []).includes('chosung') && document.querySelectorAll('.game-card').length === 24 && !document.querySelector('.game-card[data-game=\"chosung\"]')", 7000)
+        okC4 = wait_fn(C, "() => (window.__fcr.S.online.disabledGames || []).includes('chosung') && document.querySelectorAll('.game-card').length === 23 && !document.querySelector('.game-card[data-game=\"chosung\"]')", 7000)
         okB4 = wait_fn(B, "() => (window.__fcr.S.online.disabledGames || []).includes('chosung') && document.querySelector('.gm-row[data-gm-row=\"chosung\"] .gm-switch').getAttribute('aria-checked') === 'false'", 7000)
         a2 = A.evaluate("""() => ({ disabled: window.__fcr.S.online.disabledGames, off: [...document.querySelectorAll('.game-card.off')].map((c) => c.dataset.game),
           cardTxt: document.querySelector('.game-card[data-game="chosung"]').innerText })""")
-        check('온라인 동기화: 손님 은행장 B가 초성 퀴즈 OFF → 방장 A가 적용·방송 → A 로비 카드 "꺼짐" · C 로비 숨김(24) · B 스위치 꺼짐',
+        check('온라인 동기화: 손님 은행장 B가 초성 퀴즈 OFF → 방장 A가 적용·방송 → A 로비 카드 "꺼짐" · C 로비 숨김(23) · B 스위치 꺼짐',
               okA2 and okC4 and okB4 and a2['disabled'] == ['chosung'] and a2['off'] == ['chosung'] and '꺼짐' in a2['cardTxt'], a2)
         B.locator('.gm-row[data-gm-row="chosung"] .gm-switch').click(); B.wait_for_timeout(450)
         okA3 = wait_fn(A, "() => (window.__fcr.S.online.disabledGames || []).length === 0 && document.querySelectorAll('.game-card.off').length === 0", 7000)
-        okC5 = wait_fn(C, "() => document.querySelectorAll('.game-card').length === 25 && !!document.querySelector('.game-card[data-game=\"chosung\"]')", 7000)
-        check('온라인 동기화: 손님 은행장 B가 다시 켜기 → 방 상태 [] · A 꺼짐 배지 0 · C 25개 복구', okA3 and okC5)
+        okC5 = wait_fn(C, "() => document.querySelectorAll('.game-card').length === 24 && !!document.querySelector('.game-card[data-game=\"chosung\"]')", 7000)
+        check('온라인 동기화: 손님 은행장 B가 다시 켜기 → 방 상태 [] · A 꺼짐 배지 0 · C 24개 복구', okA3 and okC5)
         B.locator('.gm-modal [data-close]').click(); B.wait_for_timeout(240)
 
         # --- 2-4. 온라인 윷놀이: 방장이 시작 → 여러 폰 같은 판 · 던지기/이동 WS 동기화 ---

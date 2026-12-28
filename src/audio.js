@@ -371,6 +371,20 @@ const SOUNDS = {
     tone(t + 0.03, { type: 'triangle', f0: 1240, f1: 940, expo: true, slide: 0.04, dur: 0.05, gain: 0.06 });
   },
   // 짝맞추기 틀림: 부드러운 내려가는 '부-웁' (아프지 않은 신호)
+  hoof(t) {
+    for(const gap of [0,.085]){
+      burst(t+gap,{ft:'bandpass',f0:650,q:.9,dur:.04,gain:.12});
+      tone(t+gap,{type:'triangle',f0:145,f1:55,expo:true,slide:.06,dur:.075,gain:.19,attack:.002});
+    }
+  },
+  pulse(t) {
+    for (const gap of [0,.115]) tone(t+gap,{type:'sine',f0:gap?145:164,f1:66,expo:true,slide:.09,dur:.12,gain:gap?.24:.42,attack:.006});
+  },
+  snap(t) {
+    burst(t,{ft:'bandpass',f0:1250,q:.8,dur:.13,gain:.58});
+    burst(t+.04,{ft:'highpass',f0:2700,dur:.045,gain:.32});
+    tone(t,{type:'triangle',f0:225,f1:46,expo:true,slide:.2,dur:.26,gain:.54,attack:.002});
+  },
   boop(t) {
     tone(t, { type: 'sine', f0: 440, f1: 300, slide: 0.14, dur: 0.16, gain: 0.2 });
     tone(t + 0.02, { type: 'triangle', f0: 220, f1: 160, slide: 0.14, dur: 0.16, gain: 0.12 });

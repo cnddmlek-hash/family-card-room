@@ -4,7 +4,7 @@ import { shuffle, bindActs, esc, logHtml } from '../core.js';
 const POOL = ['🐶', '🐱', '🐰', '🐻', '🐼', '🦊', '🐸', '🐷', '🐨', '🦁', '🐮', '🐵', '🍎', '🍓', '🍌', '🍉', '🍇', '🍑', '🍒', '🍕', '🍩', '🍪', '🎂', '🍭'];
 const DIMS = { easy: [4, 3], normal: [4, 4], hard: [6, 4] };
 const BONUS = 3000;
-export const REVEAL_MS = 1200;   // 틀린 두 장을 보여 주는 시간 (1.2초)
+export const REVEAL_MS = 1800;   // 틀린 두 장을 보여 주는 시간 (1.8초)
 const st0Name = (p) => (p ? p.name : '');
 
 function finish(st) {
@@ -36,7 +36,7 @@ export default {
   }],
   rules: [
     '카드를 두 장 뒤집어 같은 그림이면 짝을 가져가고 한 번 더!',
-    '틀리면 두 카드를 1.2초 동안 그대로 보여 준 뒤 완전히 뒤집고 다음 사람 차례로 넘어가요.',
+    '틀리면 두 카드를 1.8초 동안 그대로 보여 준 뒤 완전히 뒤집고 다음 사람 차례로 넘어가요.',
     '뒤집힌 카드의 그림은 기억해서 다음에 맞혀 보세요! (안 뒤집힌 카드는 보이지 않아요)',
     '1등에게 우승 보너스 +3,000코인!',
   ],
@@ -66,7 +66,7 @@ export default {
   actorId(st) { return st.phase === 'play' ? st.ids[st.cur] : null; },
 
   action(st, pid, a) {
-    // 틀린 두 장을 보여 주는 1.2초 뒤: 두 장을 완전히 뒤집고 다음 사람 차례로
+    // 틀린 두 장을 보여 주는 1.8초 뒤: 두 장을 완전히 뒤집고 다음 사람 차례로
     if (a.type === 'resolve') {
       if (st.phase !== 'reveal' || !st.reveal) return { ok: false, error: '지금 넘길 수 없어요.' };
       st.cards[st.reveal.a1].open = false;
@@ -94,7 +94,7 @@ export default {
       if (st.cards.every((x) => x.matched)) finish(st);
       return { ok: true };
     }
-    // 틀림: 두 장을 그대로 열어 둔 채 phase 'reveal'에서 1.2초 보여 준 뒤 resolve로 뒤집는다
+    // 틀림: 두 장을 그대로 열어 둔 채 phase 'reveal'에서 1.8초 보여 준 뒤 resolve로 뒤집는다
     const a1 = st.first, a2 = i;
     st.first = null;
     st.reveal = { a1, a2, pid };

@@ -183,15 +183,16 @@ export function canRoll(st) {
 }
 
 // ---------- 게임 진행 ----------
-function doRoll(st, pid) {
+function doRoll(st, pid, power=50) {
+  if(!Number.isInteger(power)||power<1||power>100)return {ok:false,error:'힘을 1~100 사이로 조절해 주세요.'};
   if (!canRoll(st)) return { ok: false, error: '남은 결과를 먼저 쓰거나, 지금은 던질 수 없어요.' };
-  const { r, sticks } = rollYut(Math.random, st.backdo);
+  const { r, sticks } = rollYut(()=>(Math.random()+(power-50)/600+1)%1, st.backdo);
   st.again = false;
   st.pending.push(r);
   const def = YUT_RESULTS[r];
   if (def.bonus) st.again = true;
   st.rollSeq += 1;
-  st.lastRoll = { seq: st.rollSeq, sticks, result: r, pid };
+  st.lastRoll = { seq: st.rollSeq, power, sticks, result: r, pid };
   const ownerKey = st.ownerOf[pid];
   const hasBoard = ownerPieces(st, ownerKey).some((p) => p.state === 'board');
   if (r === 'backdo' && !hasBoard) {
@@ -356,6 +357,7 @@ export default {
     { key: 'backdo', label: '빽도', def: 'on', choices: [{ v: 'on', label: '빽도 포함' }, { v: 'off', label: '빽도 없음' }] },
   ],
   rules: [
+    '버튼을 누르고 있다가 놓으면 던져요. 짧게 탭하면 약하게, 길게 누르면 강하게 던져요. 힘은 높이와 회전, 튀는 거리를 바꾸고 각 면의 확률은 같아요.',
     '윷가락 4개를 던져 배(평평한 면)가 위로 나온 개수만큼 말을 옮겨요 — 도 1 · 개 2 · 걸 3 · 윷 4 · 모 5칸, 빽도는 한 칸 뒤로!',
     '윷이나 모가 나오면 한 번 더 던져요. 던진 결과는 쌓아 두었다가 원하는 말에 원하는 결과를 골라 차례로 쓸 수 있어요.',
     '모(5)나 뒷모(10)에 정확히 멈추면 다음 이동 때 대각선 지름길로! 방(가운데)에 멈추면 참먹이(출발·도착) 쪽으로 곧장 내려가요. 모서리를 그냥 지나치면 바깥 길로 계속 가요.',
@@ -400,7 +402,7 @@ export default {
     if (st.phase !== 'play' || !a) return { ok: false, error: '지금은 움직일 수 없어요.' };
     if (st.ids[st.cur] !== pid) return { ok: false, error: '지금 차례가 아니에요.' };
     const ownerKey = st.ownerOf[pid];
-    if (a.type === 'roll') return doRoll(st, pid);
+    if (a.type === 'roll') return doRoll(st, pid, a.power);
     if (a.type === 'move') return doMove(st, pid, ownerKey, a);
     if (a.type === 'skip') return doSkip(st, pid, ownerKey);
     return { ok: false, error: '알 수 없는 행동이에요.' };
@@ -411,8 +413,8 @@ export default {
     if (st.phase !== 'play') return null;
     const pid = st.ids[st.cur];
     const ownerKey = st.ownerOf[pid];
-    if (st.pending.length === 0) return { type: 'roll' };
-    if (st.again && st.pending.length < 10) return { type: 'roll' };
+    if (st.pending.length === 0) return { type: 'roll', power: 25+Math.floor(Math.random()*76) };
+    if (st.again && st.pending.length < 10) return { type: 'roll', power: 25+Math.floor(Math.random()*76) };
     let best = null;
     for (let ri = 0; ri < st.pending.length; ri++) {
       const r = st.pending[ri];
@@ -422,7 +424,7 @@ export default {
       }
     }
     if (best) return best.action;
-    if (st.again) return { type: 'roll' };
+    if (st.again) return { type: 'roll', power: 25+Math.floor(Math.random()*76) };
     return { type: 'skip' };
   },
 
@@ -499,6 +501,7 @@ function renderYut(view, ctx) {
   // ---- 윷가락 표시 ----
   const lr = view.lastRoll;
   let animate = false;
+  if (!lr) animSeq=-1;
   if (lr && lr.seq !== animSeq) { animSeq = lr.seq; animate = true; }
   const sticks = lr ? lr.sticks : [null, null, null, null];
   const sticksHtml = sticks.map((flat, i) => `<span class="yut-stick ${flat === null ? 'idle' : flat ? 'flat' : 'round'} ${i === 0 ? 'marked' : ''}">${i === 0 && flat ? '<i class="yut-mark">×</i>' : ''}</span>`).join('');
@@ -605,10 +608,10 @@ function renderYut(view, ctx) {
     <div class="game-board yut-board">
       <div class="pchips yut-owners">${chips}</div>
       <div class="yut-top">
-        <div class="yut-sticks ${animate ? 'roll' : ''}">${sticksHtml}</div>
+        <div class="yut-sticks">${sticksHtml}</div>
         <div class="yut-rollinfo">
-          <div class="yut-roll-label">${rollLabel}</div>
-          ${myTurn && view.canRoll ? `<button type="button" class="btn btn-primary yut-roll-btn" ${act({ type: 'roll' })}>${pend.length ? '한 번 더 던지기' : '윷 던지기'}</button>` : ''}
+          <div class="yut-roll-label">${rollLabel}${lr ? ' · 힘 '+lr.power+'%' : ''}</div>
+          ${myTurn && view.canRoll ? `<button type="button" class="btn btn-primary yut-roll-btn" aria-label="누르고 있다 놓아 윷 던지기">${pend.length ? '한 번 더 던지기' : '윷 던지기'}</button><div class="yut-meter"><i></i></div><small class="yut-help">꾹 누르고 놓으세요</small>` : ''}
           ${myTurn && pend.length && !view.again ? `<button type="button" class="btn btn-ghost sm yut-skip-btn" ${act({ type: 'skip' })}>결과 버리기</button>` : ''}
         </div>
       </div>
@@ -620,6 +623,9 @@ function renderYut(view, ctx) {
       <div class="gamelog">${logHtml(view.log)}</div>
     </div>`;
 
+  const button=root.querySelector('.yut-roll-btn');
+  if(button)wireThrow(button,ctx);
+  if(animate)showThrow(root,lr);
   bindActs(root, (a) => {
     if (a.type === 'select') {
       selResult = a.ri | 0;
@@ -629,4 +635,67 @@ function renderYut(view, ctx) {
     if (!myTurn) return;
     ctx.send(a);
   });
+}
+
+function wireThrow(button,ctx){
+  const meter=button.nextElementSibling.firstElementChild, help=button.parentNode.querySelector('small');
+  let held=null,start=0,raf,submitted=false;
+  const value=()=>Math.min(100,Math.round(12+(performance.now()-start)*.078));
+  function display(){
+    if(!button.isConnected||held===null)return;
+    const power=value();
+    meter.style.width=power+'%';
+    help.textContent='힘 '+power+'% · 놓기';
+    if(power<100)raf=requestAnimationFrame(display);
+  }
+  function begin(id){
+    if(held!==null||submitted)return;
+    held=id;start=performance.now();display();
+  }
+  function release(id,cancel=false){
+    if(held!==id||submitted)return;
+    held=null;cancelAnimationFrame(raf);
+    if(cancel){meter.style.width='0%';help.textContent='꾹 누르고 놓으세요';return}
+    submitted=true;
+    ctx.send({type:'roll',power:id==='assist'?50:value()});
+    setTimeout(()=>{submitted=false},1500);
+  }
+  button.oncontextmenu=e=>e.preventDefault();
+  button.onpointerdown=e=>{
+    if(!e.isPrimary||e.button!==0)return;
+    button.setPointerCapture(e.pointerId);begin(e.pointerId);
+  };
+  button.onpointerup=e=>release(e.pointerId);
+  button.onpointercancel=button.onlostpointercapture=e=>release(e.pointerId,true);
+  button.onkeydown=e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();if(!e.repeat)begin('key')}};
+  button.onkeyup=e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();release('key')}};
+  button.onblur=()=>release('key',true);
+  button.onclick=e=>{if(e.detail===0&&!submitted){begin('assist');release('assist')}};
+}
+
+function showThrow(root,roll){
+  const board=root.querySelector('.yut-board'), force=roll.power/100;
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  const duration=720+force*580;
+  board.classList.add('tossing');
+  board.inert=true;
+  const label=board.querySelector('.yut-roll-label'),result=label.textContent;
+  label.textContent='던지는 중 · '+roll.power+'%';
+  board.querySelectorAll('.yut-stick').forEach((el,i)=>{
+    const frames=[],dir=i-1.5;
+    const angle=(1+Math.floor(force*3+i*.38))*360+(roll.sticks[i]?0:180);
+    for(let j=0;j<=60;j++){
+      const t=j/60,u=Math.min(1,t/.72),bounce=Math.max(0,(t-.72)/.28);
+      const lift=4*u*(1-u)*(20+force*32+i*2)+4*bounce*(1-bounce)*(3+force*8);
+      const x=dir*(-13*(1-u)+4*force*Math.sin(t*Math.PI));
+      const y=12*(1-u)-lift;
+      const twist=dir*(4+force*6)*Math.sin(t*Math.PI);
+      frames.push({transform:'translate3d('+x+'px,'+y+'px,'+lift+'px) rotateZ('+twist+'deg) rotateY('+((1-u)*angle+Math.sin(bounce*Math.PI)*force*42)+'deg)'});
+    }
+    el.animate(frames,{duration:duration-45+i*15});
+  });
+  setTimeout(()=>{
+    if(!board.isConnected)return;
+    board.classList.remove('tossing');board.inert=false;label.textContent=result;
+  },duration);
 }

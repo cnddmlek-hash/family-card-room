@@ -21,11 +21,11 @@ def run():
             localStorage.setItem('fcr_seats_v1',JSON.stringify({seats:f.wallet.accounts().map((a,i)=>({id:'s'+i,accountId:a.id})),seq:4}))}""")
         p.reload()
         p.wait_for_selector('.game-card')
-        assert p.locator('.game-card').count()==25
+        assert p.locator('.game-card').count()==24
         for value in [1000000,10000000,100000000,100000]:
             p.evaluate("x=>__fcr.wallet.bankAdjust('나비',x)",value)
             assert p.evaluate("document.documentElement.scrollWidth===390 && document.querySelector('.coin-chip').getBoundingClientRect().right<=390")
-        p.locator('[data-game=yacht]').tap()
+        p.locator('[data-game=travel]').tap()
         p.locator('[data-gsm=star]').tap()
         p.locator('[data-gsm=cancel]').tap()
         p.locator('[data-cat=stars]').tap()
@@ -49,7 +49,7 @@ def run():
         p.locator('[data-lobby=display]').tap()
         for k in ['large','focus']:p.locator('[data-display='+k+']').uncheck()
         p.locator('.modal-backdrop.show .modal-x').tap()
-        for game in ['race','croc','travel','yacht','flick','pool']:
+        for game in ['race','croc','travel','flick','pool']:
             p.locator('[data-game='+game+']').tap()
             p.locator('[data-gsm=start]').tap()
             p.wait_for_selector('.vx-field')
@@ -68,10 +68,7 @@ def run():
             elif game=='croc':
                 p.locator('.vx-jaw button').first.tap()
             else:
-                p.locator('.vx-field>.primary').tap()
-                if game=='yacht':
-                    p.locator('.vx-dice button').first.tap()
-                    p.locator('.vx-grid button').first.tap()
+                p.locator('.vx-field .primary').tap()
             assert p.evaluate('__fcr.S.session.state.seq>0'),game
             result=p.evaluate("""()=>{const f=__fcr,s=f.S.session,t=s.state,g=s.game;let n=0;
             while(t.phase!=='done'&&++n<4000){

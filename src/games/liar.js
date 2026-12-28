@@ -1,6 +1,6 @@
 // 🕵️ 라이어 게임 (fcr-v9) — 3~20인, 봇 포함
 //  · 주제 6종(음식·동물·직업·장소·사물·스포츠) × 24단어 = 144단어 사전 내장
-//  · 단계: 역할 확인(한 사람씩) → 힌트 한 줄 입력(순서대로) → 라이어 투표 → 지목되면 라이어 역전 기회(제시어 맞히기) → 결과/코인 정산
+//  · 단계: 역할 확인(한 사람씩) → 힌트 2~3바퀴 → 라이어 투표 → 지목되면 라이어 역전 기회(제시어 맞히기) → 결과/코인 정산
 //  · 보안: 라이어에게는 제시어(myWord)를 절대 주지 않고, 시민에게는 라이어가 누구인지(liarId)를 지목되기 전까지 절대 노출하지 않는다.
 import { bindActs, esc, logHtml } from '../core.js';
 
@@ -88,9 +88,12 @@ export default {
   name: '라이어 게임',
   emoji: '🕵️',
   tagline: '제시어를 모르는 라이어를 찾아라!',
-  desc: '한 명만 모르는 제시어! 시민들은 제시어를 보고 돌아가며 한 줄씩 힌트를 말하고, 라이어는 눈치로 힌트를 지어요. 투표로 라이어를 잡으면 시민 승리 — 하지만 지목된 라이어가 제시어를 맞히면 역전 승리!',
+  desc: '한 명만 모르는 제시어! 시민들은 제시어를 보고 두세 바퀴 돌아가며 힌트를 말하고, 라이어는 눈치로 힌트를 지어요. 투표로 라이어를 잡으면 시민 승리 — 하지만 지목된 라이어가 제시어를 맞히면 역전 승리!',
   minPlayers: 3, maxPlayers: 20, solo: false, betting: false, badge: 'NEW', cat: '파티·퀴즈',
   options: [{
+    key: 'hintRounds', label: '힌트 바퀴 수', def: 3,
+    choices: [{ v: 2, label: '2바퀴' }, { v: 3, label: '3바퀴' }],
+  }, {
     key: 'topic', label: '주제', def: 'random',
     choices: [
       { v: 'random', label: '🎲 랜덤' },
@@ -100,7 +103,7 @@ export default {
   rules: [
     '한 명만 제시어를 모르는 🕵️ 라이어예요. 나머지 시민은 모두 같은 제시어를 알아요. (주제는 모두에게 공개!)',
     '① 역할 확인: 한 사람씩 자기 차례에 자기 역할(시민=제시어 / 라이어="당신은 라이어!")을 확인해요. 다른 사람 화면에는 절대 보이지 않아요.',
-    '② 힌트: 순서대로 제시어를 직접 말하지 않고 한 줄씩 힌트를 말해요. 라이어는 힌트를 보고 눈치껏 따라 해요.',
+    '② 힌트: 같은 제시어로 2~3바퀴 돌아요. 한 바퀴마다 모두 한 줄씩, 마지막 바퀴를 마친 뒤 투표해요. 라이어는 힌트를 보고 눈치껏 따라 해요.',
     '③ 투표: 모두가 라이어라고 생각하는 한 명에게 투표! 가장 많은 표를 받은 사람이 라이어면 지목 성공! (동점이면 라이어가 살아남아요)',
     '④ 역전 기회: 지목된 라이어는 제시어를 한 번 맞혀 볼 수 있어요. 맞히면 라이어 역전 승리! 못 맞히면 시민 승리!',
     '정산: 시민 승리 → 시민 각 +1,500코인 · 라이어 승리(도망 또는 역전) → 라이어 +4,000코인. AI 봇은 주제에 맞는 무난한 힌트를 말하고 랜덤으로 투표해요.',
@@ -121,7 +124,7 @@ export default {
       phase: 'role', players, ids, names, round: opts.round || 0,
       topicName, word, liarId, order,
       checkIdx: 0, confirmed: {},
-      hintIdx: 0, hints: [],
+      hintIdx: 0, hints: [], hintLap: 1, hintRounds: Number(opts.hintRounds) === 2 ? 2 : 3,
       voteIdx: 0, votes: {}, voteCounts: null,
       liarGuess: null, starterId: order[0], starterFromWinner: hasStart,
       log: [
@@ -155,10 +158,16 @@ export default {
       if (liarActorId(st) !== pid) return { ok: false, error: '지금 힌트를 말할 차례가 아니에요.' };
       const text = cleanText(a.text, 40);
       if (!text) return { ok: false, error: '힌트를 한 줄 입력해 주세요.' };
-      st.hints.push({ pid, text });
+      st.hints.push({ pid, text, lap: st.hintLap });
       st.hintIdx += 1;
       st.log.push({ t: `💬 ${st.names[pid]}: ${text}`, k: 'info' });
       if (st.hintIdx >= st.order.length) {
+        if (st.hintLap < st.hintRounds) {
+          st.hintLap++;
+          st.hintIdx = 0;
+          st.log.push({ t: '💬 '+st.hintLap+'바퀴 시작! 다른 단서를 말해 주세요.', k: 'info' });
+          return { ok: true };
+        }
         st.phase = 'vote'; st.voteIdx = 0;
         st.log.push({ t: '🗳️ 힌트가 모두 끝났어요! 라이어라고 생각하는 사람에게 투표하세요.', k: 'info' });
       }
@@ -208,7 +217,9 @@ export default {
     if (st.phase === 'hint') {
       const used = new Set(st.hints.map((h) => h.text));
       const pool = (LIAR_HINTS[st.topicName] || []).filter((t) => !used.has(t));
-      const text = pool.length ? rnd(pool) : '음…… 그거요!';
+      const mine = new Set(st.hints.filter(h=>h.pid===me).map(h=>h.text));
+      const fresh = LIAR_HINTS[st.topicName].filter(t=>!mine.has(t));
+      const text = rnd(pool.length ? pool : fresh);
       return { type: 'hint', text };
     }
     if (st.phase === 'vote') {
@@ -234,8 +245,8 @@ export default {
       actorId: liarActorId(st),
       order: st.order, topicName: st.topicName, round: st.round,
       checkIdx: st.checkIdx, confirmedCount: Object.keys(st.confirmed).length,
-      hints: st.hints.map((h) => ({ pid: h.pid, text: h.text })),
-      hintIdx: st.hintIdx, voteIdx: st.voteIdx, voteList, voteCounts: counts,
+      hints: st.hints.map((h) => ({ pid: h.pid, text: h.text, lap: h.lap })),
+      hintLap: st.hintLap, hintRounds: st.hintRounds, hintIdx: st.hintIdx, voteIdx: st.voteIdx, voteList, voteCounts: counts,
       // ↓ 내 화면에만 보이는 내 역할 정보 (다른 사람/라이어에게 제시어가 새지 않게!)
       myIsLiar: viewerId ? isLiar : null,
       myWord: viewerId && !isLiar ? st.word : null,
@@ -266,7 +277,7 @@ export default {
 
     const topicPill = `<div class="liar-topic">주제 <b>${esc(view.topicName)}</b></div>`;
     const hintList = view.hints.length
-      ? `<div class="liar-hints">${view.hints.map((h, i) => `<div class="liar-hint-row"><span class="lh-num">${i + 1}</span><span class="lh-who">${esc(emojiOf(h.pid))} ${esc(nameOf(h.pid))}</span><span class="lh-text">${esc(h.text)}</span></div>`).join('')}</div>`
+      ? `<div class="liar-hints">${view.hints.map((h, i) => `${i%view.order.length===0?'<b class="lap-divider">'+h.lap+'바퀴</b>':''}<div class="liar-hint-row"><span class="lh-num">${i + 1}</span><span class="lh-who">${esc(emojiOf(h.pid))} ${esc(nameOf(h.pid))}</span><span class="lh-text">${esc(h.text)}</span></div>`).join('')}</div>`
       : '<div class="empty-note">아직 힌트가 없어요</div>';
 
     let body = '';
@@ -293,11 +304,15 @@ export default {
       const myRole = me ? (view.myIsLiar
         ? `<div class="liar-role-mini is-liar">🕵️ 나는 라이어 — 제시어는 몰라요! 힌트를 보고 눈치껏 말해요.</div>`
         : `<div class="liar-role-mini is-citizen">🔑 내 제시어: <b>${esc(view.myWord)}</b></div>`) : '';
+      const prompt = view.hintLap===1 ? '첫인상을 가볍게 말해 주세요.' : view.hintLap===view.hintRounds ? '마지막 단서! 다음은 투표예요.' : '앞에서 나온 단서와 다른 특징을 말해 주세요.';
       body = `${myRole}
+        <div class="lap-meter"><b>${view.hintLap} / ${view.hintRounds} 바퀴</b><span>${view.hintIdx+1}번째 / ${view.order.length}명</span>
+        <progress value="${view.hints.length}" max="${view.order.length*view.hintRounds}"></progress>
+        <small>${prompt}</small></div>
         ${hintList}
         ${me && actorId === me
           ? `<form class="liar-form" id="liar-hint-form" autocomplete="off">
-              <input id="liar-hint-input" class="liar-input" type="text" maxlength="40" placeholder="제시어를 직접 말하지 말고 한 줄 힌트!" aria-label="힌트 한 줄 입력">
+              <input id="liar-hint-input" class="liar-input" type="text" maxlength="40" placeholder="한 줄 힌트를 적어 주세요" aria-label="힌트 한 줄 입력">
               <button type="submit" class="btn btn-primary sm" id="liar-hint-send">힌트 제출</button>
             </form>`
           : `<div class="turn-line">⏳ <b>${esc(nameOf(actorId))}</b> 님이 힌트를 생각 중… <small>(${view.hintIdx}/${view.order.length})</small></div>`}`;
@@ -344,6 +359,8 @@ export default {
     bindActs(root, (a) => ctx.send(a));
 
     // 입력 폼(힌트·라이어 추측) — 제출하면 게임 액션으로 보낸다
+    const history = root.querySelector('.liar-hints');
+    if (history) history.scrollTop = history.scrollHeight;
     const hintForm = root.querySelector('#liar-hint-form');
     if (hintForm) {
       hintForm.addEventListener('submit', (e) => {

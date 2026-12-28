@@ -230,7 +230,7 @@ function renderLobby() {
               const persons = S.mode === 'local' ? localMembers().length : (S.online ? S.online.players.length : 0);
               const enough = persons >= g.minPlayers;
               const off = isDisabledGame(disabled, g.id);
-              return `<button class="game-card ${S.mode === 'guest' ? 'locked' : ''} ${enough ? '' : 'need-more'} ${off ? 'off' : ''}" data-game="${g.id}" ${S.mode === 'guest' ? 'disabled' : ''}>
+              return `<button class="game-card ${S.mode === 'guest' ? 'locked' : ''} ${enough ? '' : 'need-more'} ${off ? 'off' : ''}" data-game="${g.id}" data-theme="${esc(g.cat)}" ${S.mode === 'guest' ? 'disabled' : ''}>
                 <span class="gc-top"><span class="gc-emoji">${g.emoji}</span><span class="gc-tag">${g.minPlayers}~${g.maxPlayers}명${g.betting ? ' · 코인' : ''}</span>${off ? '<span class="gc-off">꺼짐</span>' : ''}${g.badge ? `<span class="gc-new">${esc(g.badge)}</span>` : ''}</span>
                 <span class="gc-name">${esc(g.name)}</span>
                 <span class="gc-desc">${esc(g.tagline)}</span>
@@ -2344,8 +2344,8 @@ function startGame(gameId, opts = {}, meta = {}) {
 // slow = 🐢 아주 느리게(부모님 모드, 기본의 ×1.5) / normal = 🌸 여유 있게(기본) / fast = ⚡ 빠르게(fcr-v7 정도)
 //  flipPause: 뒤집은 패로 먹은 턴 멈춤 / botTurn: 봇 손패 내고 뒤집기 사이 / botDecision: 봇 pick·고/스톱·광팔기 선택 / curtainDelay: 다음 사람 가림막 전 잠깐 보기
 export const GOSTOP_PACE = {
-  slow:   { flipPause: 5100, botTurn: 2700, botDecision: 2700, curtainDelay: 1900 },
-  normal: { flipPause: 3400, botTurn: 1800, botDecision: 1900, curtainDelay: 1500 },
+  slow:   { flipPause: 6300, botTurn: 3525, botDecision: 3675, curtainDelay: 2700 },
+  normal: { flipPause: 4200, botTurn: 2350, botDecision: 2450, curtainDelay: 1800 },
   fast:   { flipPause: 2200, botTurn: 1250, botDecision: 1250, curtainDelay: 1250 },
 };
 function speedOf(s) {
@@ -2356,10 +2356,15 @@ function gostopPace(s) {
   return GOSTOP_PACE[speedOf(s)] || GOSTOP_PACE.normal;
 }
 function botDelay(s, st) {
+  const factor=s.gameId==='gostop'?1:1.55;
+  return Math.round(baseBotDelay(s,st)*factor);
+}
+function baseBotDelay(s, st) {
+  if(s?.gameId==='croc')return st.bite?1650:prefs.large?1450:840;
+  if(s?.gameId==='travel')return prefs.large?2900:st.fx?.kind==='roll'?2350:1600;
   if(['pool','flick'].includes(s?.gameId))return prefs.large?2350:1600;
 
   if(prefs.large&&s?.gameId!=='gostop')return 1700;
-  if(s?.gameId==='yacht')return 410;
   if (s && s.gameId === 'gostop') {
     const pace = gostopPace(s);
     const ph = st && st.phase;
@@ -2371,7 +2376,7 @@ function botDelay(s, st) {
   if (s && s.gameId === 'chosung') return 1100;
   if (s && s.gameId === 'liar') return 950;
   if (s && (s.gameId === 'minesweeper' || s.gameId === 'connect4')) return 820;
-  if (s && s.gameId === 'yutnori') return 700;
+  if (s && s.gameId === 'yutnori') return 1100;
   return 780;
 }
 
@@ -2445,7 +2450,7 @@ function localSync() {
     return;
   }
   const actorId = game.actorId(st);
-  // 짝맞추기 등: 틀린 두 장을 잠깐 보여 주는 reveal 단계 — 1.2초 뒤 자동으로 뒤집고 다음 차례로
+  // 짝맞추기 등: 틀린 두 장을 잠깐 보여 주는 reveal 단계 — 1.8초 뒤 자동으로 뒤집고 다음 차례로
   if (st.phase === 'reveal' && st.reveal) {
     const rp = st.reveal.pid;
     s.botThinking = null; s.botPendingActor = null;
@@ -2688,6 +2693,7 @@ function sendGameAction(action,confirmed=false) {
 function hostOnAction(peerId, action) {
   const s = S.session;
   if (!s || !s.state || S.screen !== 'game') return;
+  if(['race','croc'].includes(s.gameId)&&action?.type==='resolve')return; // 방장 타이머 전용
   const r = s.game.action(s.state, peerId, action);
   if (r && r.error) { if (S.online && S.online.hostApi) S.online.hostApi.send(peerId, { t: 'toast', text: '⚠️ ' + r.error, kind: 'warn' }); return; }
   hostSync(s);
@@ -3041,8 +3047,9 @@ function logDelta(prevLog, log) {
   return nl.slice(-1);
 }
 function playGameSfx(gameId, prev, view) {
+  if(['travel','race','croc'].includes(gameId))return;
   if(GAME_BY_ID[gameId]?.publicTurns&&prev.seq!==view.seq){
-    const sound=view.bite?'attack':view.phase==='done'?'win':({race:'ding',travel:'coin',flick:'stone',pool:'chip',yacht:'shuffle',croc:'pop'})[gameId];
+    const sound=view.bite?'attack':view.phase==='done'?'win':({travel:'coin',flick:'stone',pool:'chip',croc:'pop'})[gameId];
     audio.play(sound);audio.vibrateFor(sound);return;
   }
   const evs = [];
@@ -3202,9 +3209,12 @@ function playGameSfx(gameId, prev, view) {
     const rolled = (Number(view.rollSeq) || 0) > (Number(prev.rollSeq) || 0);
     if (rolled && view.lastRoll) {
       const lab = { do: '도!', gae: '개!', geol: '걸!', yut: '윷!', mo: '모!', backdo: '빽도!' }[view.lastRoll.result] || '';
-      add('slap', 0);
-      if (lab) add('say', 60, lab);
-      if (view.lastRoll.result === 'yut' || view.lastRoll.result === 'mo') add('special', 220);
+      const land=matchMedia('(prefers-reduced-motion: reduce)').matches?0:Math.round(720+5.8*view.lastRoll.power);
+      add('shuffle',0);
+      add('slap',Math.round(.72*land));
+      add('tap',land);
+      if (lab) add('say', land+40, lab);
+      if (['yut','mo'].includes(view.lastRoll.result)) add('special', land+190);
     }
     if (has(/잡았다/)) { add('attack', 0); add('say', 120, '잡았다!'); }
     if (has(/업기!|업혔어요/)) { add('ding', 0, 1); add('say', 140, '업기!'); }
@@ -3339,7 +3349,7 @@ function renderGameScreen() {
     gr.innerHTML = `<button type="button" class="btn btn-ghost sm guide-btn" data-pokerguide="1">📖 족보 보기</button>`;
     root.insertBefore(gr, root.firstChild);
   }
-  if(prefs.voice&&view.actorId&&view.actorId===view.me&&!S.curtain&&s.spoken!==view.actorId){
+  if(prefs.voice&&view.phase!=='reveal'&&view.actorId&&view.actorId===view.me&&!S.curtain&&s.spoken!==view.actorId){
     audio.speak((st_nm(view,view.me)||'내')+' 차례입니다');s.spoken=view.actorId;
   }
   if(view.actorId!==s.spoken)s.spoken=null;
@@ -3450,7 +3460,7 @@ function openGostopQuickSettings(s) {
       <div class="qset-row">
         <h4>${esc(speedOpt.label)} <small style="font-weight:700;color:#9a7a5a">— 지금 바로 적용</small></h4>
         <div class="opt-choices">${speedOpt.choices.map((c) => `<button type="button" class="chip-btn ${(cur.speed || 'normal') === c.v ? 'sel' : ''}" data-qset="speed" data-val="${c.v}">${esc(c.label)}</button>`).join('')}</div>
-        <div class="qset-note">🌸 여유 있게(기본): 뒤집은 패 확인 3.4초 · 봇 차례 1.8초 · 봇 선택 1.9초<br>🐢 아주 느리게: 그보다 1.5배 더 천천히 (부모님 모드)<br>⚡ 빠르게: 예전(fcr-v7) 속도</div>
+        <div class="qset-note">🌸 여유 있게(기본): 뒤집은 패 확인 4.2초 · 봇 차례 2.35초 · 봇 선택 2.45초<br>🐢 아주 느리게: 그보다 1.5배 더 천천히 (부모님 모드)<br>⚡ 빠르게: 예전(fcr-v7) 속도</div>
       </div>
       <div class="qset-row">
         <h4>${esc(gsOpt.label)}</h4>
@@ -3493,9 +3503,9 @@ function backToLobby() {
 }
 
 function showResultModal(s) {
-  if(['flick','pool','croc','race'].includes(s.gameId)&&!s.animated){
+  if(['flick','pool','croc','race','travel'].includes(s.gameId)&&!s.animated){
     s.animated=true;
-    setTimeout(()=>{if(S.session===s&&S.screen==='game')showResultModal(s)},s.gameId==='race'?5250:s.gameId==='croc'?650:1530);
+    setTimeout(()=>{if(S.session===s&&S.screen==='game')showResultModal(s)},s.gameId==='travel'?3800:s.gameId==='race'?800:s.gameId==='croc'?2000:2400);
     return;
   }
   if (s.resultModalShown) return;

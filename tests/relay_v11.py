@@ -36,14 +36,16 @@ with sync_playwright() as pw:
     a.evaluate('__fcr.createOnlineRoom()')
     bp.evaluate("__fcr.joinOnlineRoom('TEST11')")
     bp.wait_for_function('__fcr.S.online?.welcomed')
-    for game in ['race','travel','croc','yacht','flick','pool']:
+    for game in ['race','travel','croc','flick','pool']:
         a.evaluate("g=>__fcr.startGame(g,{})",game)
         bp.wait_for_function('g=>__fcr.S.session?.gameId===g',arg=game)
         for n in range(4):
             state=a.evaluate("""()=>{let s=__fcr.S.session;return [s.view.seq,s.view.actorId,s.game.bot(s.state)]}""")
             seq,actor,act=state
             if not actor:break
-            if actor=='host':
+            if game in ('croc','race') and act['type']=='resolve':
+                bp.wait_for_function('n=>__fcr.S.session.view.seq===n+1',arg=seq,timeout=38000)
+            elif actor=='host':
                 a.evaluate("""act=>{let f=__fcr,s=f.S.session;if(!s.game.action(s.state,'host',act).ok)throw Error('host');f.hostSync(s)}""",act)
             else:
                 bp.evaluate("act=>__fcr.S.online.guestApi.send({t:'action',action:act})",act)

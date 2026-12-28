@@ -46,13 +46,22 @@ function run(input,shot,pool,record=false){
 }
 function paint(c,pieces,pool,line){
  c.clearRect(0,0,W,400);
+ c.save();
+ c.strokeStyle=pool?'#ecffec40':'#76461970';c.lineWidth=1.2;
+ c.beginPath();c.moveTo(0,pool?310:160);c.lineTo(W,pool?310:160);c.stroke();
+ c.beginPath();c.arc(160,pool?310:160,pool?43:49,0,pool?Math.PI:2*Math.PI);c.stroke();
+ if(!pool)c.strokeRect(9,9,302,302);
+ c.restore();
  if(pool)for(const p of pockets){
   c.fillStyle='#102126';c.beginPath();c.arc(p.x,p.y,18,0,7);c.fill();
  }
  for(const p of pieces){
   const r=pool?10:14;
   c.fillStyle='rgba(0,0,0,.3)';c.beginPath();c.arc(p.x+1,p.y+3,r,0,7);c.fill();
-  c.fillStyle=pool?balls[p.id]:colors[p.owner];c.beginPath();c.arc(p.x,p.y,r,0,7);c.fill();
+  const base=pool?balls[p.id]:colors[p.owner];
+  const shade=c.createRadialGradient(p.x-r*.35,p.y-r*.45,0,p.x,p.y,r);
+  shade.addColorStop(0,'#ffffff');shade.addColorStop(.38,base);shade.addColorStop(.75,base);shade.addColorStop(1,pool?'#151c2d':'#49392f');
+  c.fillStyle=shade;c.beginPath();c.arc(p.x,p.y,r,0,7);c.fill();
   c.strokeStyle='#ffffffaa';c.lineWidth=1.3;c.stroke();
   if(!pool||p.id){
    c.fillStyle='#fff';c.beginPath();c.arc(p.x,p.y,pool?6:8,0,7);c.fill();
@@ -130,7 +139,7 @@ export function table(pool){
    const t=performance.now();
    function draw(now){
      if(!el.isConnected)return;
-     const f=frames[Math.floor((now-t)/11)];
+     const f=frames[Math.floor((now-t)/17)];
      paint(c,f||s.pieces,pool);
      if(f){msg.textContent='이전 샷 재생 중…';requestAnimationFrame(draw)}
      else{ready=true;msg.textContent=mine?(pool?'흰 공':(s.cur+1)+'번 돌')+'을 반대로 당겼다 놓으세요':'경기 관람 중'}

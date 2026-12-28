@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """고스톱 진행 속도 (fcr-v8) E2E
-- 기본(🌸 여유 있게): 뒤집은(두 번째) 패로 먹은 턴 멈춤 3.4초 (기존 2.2초 → 훨씬 여유)
-- 🐢 아주 느리게(부모님 모드): 5.1초 (×1.5) · ⚡ 빠르게: 2.2초 (예전 속도)
-- 봇 차례 간격(기본 1.8초) · 봇 고/스톱 결정 간격(기본 1.9초, 최소 1.5초 이상)
+- 기본(🌸 여유 있게): 뒤집은(두 번째) 패로 먹은 턴 멈춤 4.2초 (fcr-v14 에서 3.4초 → 4.2초)
+- 🐢 아주 느리게(부모님 모드): 6.3초 (×1.5) · ⚡ 빠르게: 2.2초 (예전 속도)
+- 봇 차례 간격(기본 2.35초) · 봇 고/스톱 결정 간격(기본 2.45초, 최소 1.5초 이상)
 - 시작 모달 '진행 속도' 선택 + 게임 중 ⚙️ 빠른 설정에서 바로 변경(localStorage 저장)
 """
 import os, sys, threading, functools, http.server, time
@@ -111,11 +111,11 @@ with sync_playwright() as p:
 
     # ---------- 0. 속도 프리셋 값 ----------
     pace = pg.evaluate("() => window.__fcr.GOSTOP_PACE")
-    check("속도 프리셋: 기본(normal) 멈춤 3.4초 · 아주 느리게 5.1초(×1.5) · 빠르게 2.2초(예전)",
-          pace['normal']['flipPause'] == 3400 and pace['slow']['flipPause'] == 5100 and pace['fast']['flipPause'] == 2200,
+    check("속도 프리셋: 기본(normal) 멈춤 4.2초 · 아주 느리게 6.3초(×1.5) · 빠르게 2.2초(예전)",
+          pace['normal']['flipPause'] == 4200 and pace['slow']['flipPause'] == 6300 and pace['fast']['flipPause'] == 2200,
           pace)
-    check("속도 프리셋: 봇 차례 간격 — 기본 1.8초(≥1.6초) · 봇 선택(고/스톱·pick) 1.9초(≥1.5초) · 느리게 더 김 · 빠르게 예전 1.25초",
-          pace['normal']['botTurn'] >= 1600 and pace['normal']['botDecision'] >= 1500 and pace['slow']['botTurn'] > pace['normal']['botTurn']
+    check("속도 프리셋: 봇 차례 간격 — 기본 2.35초(≥1.6초) · 봇 선택(고/스톱·pick) 2.45초(≥1.5초) · 느리게 더 김 · 빠르게 예전 1.25초",
+          pace['normal']['botTurn'] >= 2300 and pace['normal']['botDecision'] >= 2400 and pace['slow']['botTurn'] > pace['normal']['botTurn']
           and pace['slow']['botDecision'] > pace['normal']['botDecision'] and pace['fast']['botTurn'] == 1250 and pace['fast']['botDecision'] == 1250,
           pace)
 
@@ -127,17 +127,17 @@ with sync_playwright() as p:
     check("기본값: speed = 'normal' (🌸 여유 있게)", pg.evaluate("() => window.__fcr.S.session.opts.speed") == 'normal',
           pg.evaluate("() => window.__fcr.S.session.opts.speed"))
 
-    # ---------- 2. 기본(여유 있게): 멈춤 3.4초 ----------
-    measure_pause(pg, "기본(🌸 여유 있게)", 3400)
+    # ---------- 2. 기본(여유 있게): 멈춤 4.2초 ----------
+    measure_pause(pg, "기본(🌸 여유 있게)", 4200)
     back_to_lobby(pg)
 
-    # ---------- 3. 🐢 아주 느리게: 멈춤 5.1초 ----------
+    # ---------- 3. 🐢 아주 느리게: 멈춤 6.3초 ----------
     start_gostop(pg, 'slow')
     check("아주 느리게 선택 → 게임 opts.speed = 'slow' · localStorage 저장", pg.evaluate("""() => {
       const f = window.__fcr; const saved = JSON.parse(localStorage.getItem('fcr_opts_gostop_v1') || '{}');
       return f.S.session.opts.speed === 'slow' && saved.speed === 'slow';
     }"""))
-    measure_pause(pg, "🐢 아주 느리게(부모님 모드)", 5100)
+    measure_pause(pg, "🐢 아주 느리게(부모님 모드)", 6300)
 
     # ---------- 4. 게임 중 ⚙️ 빠른 설정 → ⚡ 빠르게로 바로 변경 ----------
     pg.evaluate("() => { const s = window.__fcr.S.session; s.flipPauseKey = null; s.pauseTimer && clearTimeout(s.pauseTimer); }")
@@ -184,7 +184,7 @@ with sync_playwright() as p:
             acted_at = pg.evaluate("() => Date.now()")
             break
     gap = (acted_at - t0) if acted_at else -1
-    check(f"봇 차례 간격: 기본 1.8초 이상 (측정 {gap}ms ≥ 1700ms)", gap >= 1700, {'gap': gap, 't0': t0, 'acted_at': acted_at})
+    check(f"봇 차례 간격: 기본 2.35초 이상 (측정 {gap}ms ≥ 2200ms)", gap >= 2200, {'gap': gap, 't0': t0, 'acted_at': acted_at})
 
     # 봇 고/스톱 결정 — botDecision 간격 (기본 1.9초, 최소 1.5초 이상)
     pg.wait_for_timeout(1600)
@@ -207,8 +207,8 @@ with sync_playwright() as p:
             acted_b = pg.evaluate("() => Date.now()")
             break
     gap_b = (acted_b - t0b) if acted_b else -1
-    check(f"봇 고/스톱 결정 간격: 기본 1.9초(≥1500ms) — 측정 {gap_b}ms · 결정 후 phase 전환",
-          gap_b >= 1500 and gap_b <= 4200, {'gap': gap_b})
+    check(f"봇 고/스톱 결정 간격: 기본 2.45초(≥1500ms) — 측정 {gap_b}ms · 결정 후 phase 전환",
+          gap_b >= 2300 and gap_b <= 5200, {'gap': gap_b})
 
     # ---------- 7. 옵션 기본값 복원 확인(리셋 버튼 없이도 저장값 유지) ----------
     saved = pg.evaluate("() => JSON.parse(localStorage.getItem('fcr_opts_gostop_v1') || '{}')")
