@@ -230,6 +230,8 @@ button.rc-code.rc-copy:active span { transform: translateY(2px); box-shadow: 0 1
 .codebox { width: 100%; border-radius: 13px; border: 2px solid var(--line); padding: 9px 11px; font-size: 12.5px; font-family: ui-monospace, Menlo, Consolas, monospace; word-break: break-all; background: #FFF9F0; color: var(--ink); min-height: 84px; }
 .loading-box { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 22px 0 14px; font-weight: 700; color: var(--ink2); }
 .spinner { width: 36px; height: 36px; border-radius: 50%; border: 4px solid #FFE0CB; border-top-color: var(--coral); animation: spin .8s linear infinite; }
+/* fcr-v16: 로딩창 취소 버튼 (이전 방 자동 복귀가 멈춰 있을 때 로비로 돌아감) */
+.loading-box .loading-cancel { margin-top: 4px; min-height: 42px; padding: 8px 18px; font-size: 13.5px; font-weight: 800; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ---------- 토스트 ---------- */

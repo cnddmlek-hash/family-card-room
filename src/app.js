@@ -418,9 +418,16 @@ function shareLink(text) {
 // ============================================================
 // 온라인 방 만들기 / 참여 / 나가기
 // ============================================================
-function showLoading(text) {
+// fcr-v16: opts.onCancel 을 주면 로딩창에 '취소하고 로비로' 버튼이 붙는다 (기존 호출은 그대로)
+function showLoading(text, opts = {}) {
   closeLoading();
-  S.loadingModal = showModal({ title: '잠시만요…', emoji: '⏳', body: `<div class="loading-box"><div class="spinner"></div><p>${esc(text)}</p></div>`, dismissible: false });
+  const cancelHtml = opts.onCancel ? `<button type="button" class="btn btn-ghost loading-cancel" data-loading-cancel>${esc(opts.cancelLabel || '취소하고 로비로')}</button>` : '';
+  const m = showModal({ title: opts.title || '잠시만요…', emoji: '⏳', body: `<div class="loading-box"><div class="spinner"></div><p>${esc(text)}</p>${cancelHtml}</div>`, dismissible: false });
+  S.loadingModal = m;
+  if (opts.onCancel) {
+    const b = m.body.querySelector('[data-loading-cancel]');
+    if (b) b.addEventListener('click', () => { try { opts.onCancel(); } catch (e) { console.error(e); } });
+  }
 }
 function closeLoading() { if (S.loadingModal) { S.loadingModal.close(); S.loadingModal = null; } }
 
@@ -450,7 +457,19 @@ function loadSavedRoom() {
 function saveRoom(patch) {
   try {
     const cur = loadSavedRoom() || {};
-    localStorage.setItem(ROOM_KEY, JSON.stringify({ ...cur, ...patch, updatedAt: Date.now() }));
+    const next = { ...cur, ...patch, updatedAt: Date.now() };
+    // fcr-v16: 자동 복귀를 멈춰 둔(autoRestore:false) 방이라도, 실제로 다시 들어가면 자동 복귀를 되살린다
+    if (patch.autoRestore !== false) next.autoRestore = true;
+    localStorage.setItem(ROOM_KEY, JSON.stringify(next));
+  } catch (e) { /* ignore */ }
+}
+// fcr-v16: 이번 자동 복귀만 멈춤 — 기록은 남겨 로비의 '이전 방으로 복귀' 버튼으로 수동 재시도 가능 (updatedAt 유지)
+function markSavedRoomNoAutoRestore(code) {
+  try {
+    const r = JSON.parse(localStorage.getItem(ROOM_KEY) || 'null');
+    if (r && r.code && (!code || r.code === code)) {
+      localStorage.setItem(ROOM_KEY, JSON.stringify({ ...r, autoRestore: false }));
+    }
   } catch (e) { /* ignore */ }
 }
 function clearSavedRoom() { try { localStorage.removeItem(ROOM_KEY); } catch (e) { /* ignore */ } }
@@ -667,77 +686,108 @@ async function reconnectGuestRoom(o) {
   else { toast('방 연결이 끊겼어요. 로비의 🔁 이전 방으로 복귀 버튼을 눌러 다시 들어와 주세요.', 'warn', 4500); renderLobby(); }
 }
 
-// 앱을 새로 열었을 때 저장된 방으로 자동 복귀 (#16)
+// 앱을 새로 열었을 때 저장된 방으로 자동 복귀 (#16 · fcr-v16: 5초 타임아웃 · 취소 버튼 · 무한 로딩 방지)
+const RESTORE_TIMEOUT_MS = 5000;
+let restoreAttemptSeq = 0;
 async function restoreSavedRoom(saved) {
-  if (!saved) return;
+  if (!saved || !saved.code) return;
   if (S.mode !== 'local' || S.online) return;
-  if (saved.role === 'host') {
-    if (!srv.isOnline() || !srv.isLoggedIn()) { return; }
-    showLoading(`이전 방 ${saved.code} 다시 여는 중…`);
-    try {
-      const { conn, joined } = await joinRoomOverWs(saved.code, api.getToken(), roomWsHandlers());
-      if (!joined.you.isHost) {
-        closeLoading();
-        S.online = { code: saved.code, conn: null, hostApi: null, guestApi: null, meId: joined.you.playerId, players: [], wins: {}, bankerId: 'host', hostAccountId: joined.room.hostId, welcomed: false };
-        S.mode = 'guest'; S.tab = 'online'; S.session = null; S.screen = 'lobby';
-        attachGuestConn(conn, joined);
-        if (joined.state && typeof joined.state === 'object') applyHostSnapshot(joined.state);
-        const a = wallet.getActive();
-        conn.relay({ t: 'hello', profile: { handle: a.handle, name: a.name, emoji: a.emoji, balance: a.balance } }, joined.room.hostId);
-        renderLobby();
-        return;
-      }
-      const hp = hostProfile();
-      const snap = saved.snapshot || (joined.state && typeof joined.state === 'object' ? joined.state : null) || {};
-      const players = (Array.isArray(snap.players) ? snap.players : []).map((p) => (p.id === 'host' ? { ...hp, isHost: true, isBot: false, connected: true } : { ...p }));
-      if (!players.some((p) => p.id === 'host')) players.unshift(hp);
-      S.online = { code: saved.code, conn: null, hostApi: null, guestApi: null, meId: 'host', players, wins: snap.wins || {}, bankerId: 'host', hostAccountId: joined.you.playerId };
-      if (Array.isArray(snap.disabledGames)) S.online.disabledGames = normalizeDisabled(snap.disabledGames, validGameIds());
-      S.mode = 'host'; S.tab = 'online'; S.session = null; S.screen = 'lobby';
-      attachHostConn(conn, joined);
-      updateURL(saved.code);
-      saveHostRoomSnap();
-      closeLoading();
-      renderLobby();
-      toast(`🔁 이전 방 ${saved.code}을 다시 열었어요! 가족이 돌아오면 자동으로 복귀해요`, 'good', 3400);
-    } catch (err) {
-      closeLoading();
-      const c = String(err && err.code);
-      if (c === 'room_not_found' || c === 'ROOM_NOT_FOUND') { clearSavedRoom(); toast('이전 방은 시간이 지나 사라졌어요. 새 방을 만들어 주세요.', 'warn', 3600); renderLobbySafe(); }
-      else toast(describeNetError(err), 'warn', 4000);
+  if (!srv.isOnline() || !srv.isLoggedIn()) return;
+  const attemptId = ++restoreAttemptSeq;
+  const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const signal = ctl ? ctl.signal : undefined;
+  let attemptConn = null;
+  let timedOut = false;
+  let stallTimer = null;
+  const isCurrent = () => attemptId === restoreAttemptSeq; // 취소하면 seq 가 바뀌어 무효화 · 타임아웃은 seq 유지(아래 catch 가 처리)
+
+  // 취소 버튼: 진행 중인 시도를 무효화(abort → 소켓 닫힘)하고 저장된 방을 지운 뒤 로비로
+  const cancel = () => {
+    if (attemptId !== restoreAttemptSeq) return; // 이미 끝났거나 취소된 시도
+    restoreAttemptSeq++;                         // 뒤늦게 도착하는 응답이 상태·로딩창을 건드리지 못하게
+    clearTimeout(stallTimer);
+    try { if (ctl) ctl.abort(); } catch (e) { /* ignore */ }
+    closeLoading();
+    clearSavedRoom();
+    if (attemptConn && S.online && S.online.conn === attemptConn) leaveOnlineRoom(true);
+    else renderLobbySafe();
+    toast('이전 방 자동 복귀를 취소했어요.', 'info', 2600);
+  };
+
+  const loadingText = saved.role === 'host' ? `이전 방 ${saved.code} 다시 여는 중…` : `방 ${saved.code}에 다시 연결 중…`;
+  showLoading(loadingText, { onCancel: cancel });
+  // 개별 대기 타임아웃(5초) + 전체 5초 마감 타이머 — 어느 쪽이 먼저 끝나도 로딩이 멈춰 있지 않는다
+  stallTimer = setTimeout(() => {
+    if (!isCurrent()) return;
+    timedOut = true;
+    try { if (ctl) ctl.abort(); } catch (e) { /* ignore */ }
+  }, RESTORE_TIMEOUT_MS);
+
+  try {
+    const { conn, joined } = await joinRoomOverWs(saved.code, api.getToken(), roomWsHandlers(), { timeoutMs: RESTORE_TIMEOUT_MS, signal });
+    attemptConn = conn;
+    if (!isCurrent() || timedOut) {
+      clearTimeout(stallTimer);
+      try { conn.close(); } catch (e) { /* ignore */ }
+      if (!isCurrent()) return; // 취소된 시도 — 정리는 cancel() 이 이미 했다
+      throw Object.assign(new Error('이전 방 응답 시간이 초과됐어요.'), { code: 'timeout' });
     }
-    return;
-  }
-  if (saved.role === 'guest') {
-    if (!srv.isOnline() || !srv.isLoggedIn()) { return; }
-    showLoading(`방 ${saved.code}에 다시 연결 중…`);
-    try {
-      const { conn, joined } = await joinRoomOverWs(saved.code, api.getToken(), roomWsHandlers());
-      if (joined.you.isHost) {
-        closeLoading();
-        const hp = hostProfile();
-        const snap = joined.state && typeof joined.state === 'object' ? joined.state : {};
-        const players = (Array.isArray(snap.players) ? snap.players : []).map((p) => (p.id === 'host' ? { ...hp, isHost: true, isBot: false, connected: true } : { ...p }));
-        if (!players.some((p) => p.id === 'host')) players.unshift(hp);
-        S.online = { code: saved.code, conn: null, hostApi: null, guestApi: null, meId: 'host', players, wins: snap.wins || {}, bankerId: 'host', hostAccountId: joined.you.playerId };
-        if (Array.isArray(snap.disabledGames)) S.online.disabledGames = normalizeDisabled(snap.disabledGames, validGameIds());
-        S.mode = 'host'; S.tab = 'online'; S.session = null; S.screen = 'lobby';
-        attachHostConn(conn, joined); updateURL(saved.code); saveHostRoomSnap(); renderLobby();
-        return;
-      }
+    clearTimeout(stallTimer);
+    if (!joined.you.isHost) {
       S.online = { code: saved.code, conn: null, hostApi: null, guestApi: null, meId: joined.you.playerId, players: [], wins: {}, bankerId: 'host', hostAccountId: joined.room.hostId, welcomed: false };
       S.mode = 'guest'; S.tab = 'online'; S.session = null; S.screen = 'lobby';
       attachGuestConn(conn, joined);
       if (joined.state && typeof joined.state === 'object') applyHostSnapshot(joined.state);
       const a = wallet.getActive();
       conn.relay({ t: 'hello', profile: { handle: a.handle, name: a.name, emoji: a.emoji, balance: a.balance } }, joined.room.hostId);
-      setTimeout(() => { if (S.mode === 'guest' && S.online && S.online.conn === conn && !S.online.welcomed) { closeLoading(); toast('방장이 아직 방을 다시 열지 않았어요. 잠시 뒤 로비의 🔁 이전 방으로 복귀를 눌러 주세요.', 'warn', 4200); } }, 8000);
-    } catch (err) {
-      closeLoading();
-      const c = String(err && err.code);
-      if (c === 'room_not_found' || c === 'ROOM_NOT_FOUND') { clearSavedRoom(); toast('이전 방은 시간이 지나 사라졌어요.', 'warn', 3600); renderLobbySafe(); }
-      else toast('이전 방에 자동으로 다시 들어가지 못했어요. 로비의 🔁 이전 방으로 복귀 버튼을 눌러 주세요.', 'warn', 4200);
+      // welcome 이 오면 onGuestData 가 로딩을 닫는다 — 방장이 응답하지 않으면 8초 뒤 안내하고 닫는다
+      setTimeout(() => {
+        if (S.mode === 'guest' && S.online && S.online.conn === conn && !S.online.welcomed) {
+          closeLoading();
+          toast(saved.role === 'host' ? '방장의 응답이 없어요. 코드를 확인해 주세요.' : '방장이 아직 방을 다시 열지 않았어요. 잠시 뒤 로비의 🔁 이전 방으로 복귀를 눌러 주세요.', 'warn', 4200);
+        }
+      }, 8000);
+      renderLobby();
+      return;
     }
+    const hp = hostProfile();
+    const snap = saved.snapshot || (joined.state && typeof joined.state === 'object' ? joined.state : null) || {};
+    const players = (Array.isArray(snap.players) ? snap.players : []).map((p) => (p.id === 'host' ? { ...hp, isHost: true, isBot: false, connected: true } : { ...p }));
+    if (!players.some((p) => p.id === 'host')) players.unshift(hp);
+    S.online = { code: saved.code, conn: null, hostApi: null, guestApi: null, meId: 'host', players, wins: snap.wins || {}, bankerId: 'host', hostAccountId: joined.you.playerId };
+    if (Array.isArray(snap.disabledGames)) S.online.disabledGames = normalizeDisabled(snap.disabledGames, validGameIds());
+    S.mode = 'host'; S.tab = 'online'; S.session = null; S.screen = 'lobby';
+    attachHostConn(conn, joined);
+    updateURL(saved.code);
+    saveHostRoomSnap();
+    closeLoading();
+    renderLobby();
+    toast(`🔁 이전 방 ${saved.code}을 다시 열었어요! 가족이 돌아오면 자동으로 복귀해요`, 'good', 3400);
+  } catch (err) {
+    clearTimeout(stallTimer);
+    if (!isCurrent()) return; // 취소·타임아웃·새 시도로 무효화됨 — 정리는 취소/타이머 쪽에서 이미 함
+    closeLoading();          // 어떤 오류든 로딩창은 반드시 닫는다
+    const c = timedOut ? 'timeout' : String(err && err.code);
+    const gone = c === 'room_not_found' || c === 'ROOM_NOT_FOUND';
+    const authBad = c === 'unauthorized' || c === 'SESSION_INVALID' || c === 'AUTH_REQUIRED';
+    const invalid = c === 'room_required' || c === 'ROOM_REQUIRED' || c === 'player_mismatch';
+    if (gone) {
+      clearSavedRoom();
+      toast(`이전 방 ${saved.code}은(는) 시간이 지나 사라졌어요. 새 방을 만들어 주세요.`, 'warn', 3600);
+    } else if (authBad) {
+      clearSavedRoom();
+      toast('로그인이 만료돼 이전 방 자동 복귀를 멈췄어요. 지갑에서 다시 로그인해 주세요.', 'warn', 4200);
+    } else if (invalid) {
+      clearSavedRoom();
+      toast(describeNetError(err), 'warn', 4000);
+    } else {
+      // timeout · network · closed · 예상 외 오류 → 다음에 앱을 열 때 또 붙잡지 않도록 자동 복귀만 끈다 (수동 배너는 유지)
+      markSavedRoomNoAutoRestore(saved.code);
+      toast(timedOut
+        ? `이전 방 ${saved.code} 응답이 없어 자동 복귀를 멈췄어요. 로비의 🔁 이전 방으로 복귀 버튼으로 다시 시도할 수 있어요.`
+        : '이전 방에 자동으로 다시 들어가지 못했어요. 로비의 🔁 이전 방으로 복귀 버튼을 눌러 다시 시도해 주세요.', 'warn', 4200);
+    }
+    if (S.screen === 'lobby') renderLobby(); else renderLobbySafe();
   }
 }
 
@@ -3833,8 +3883,8 @@ function boot() {
     if (inviteCode.length === 6 && !sameSaved) {
       if (wallet.accounts().length === 0) S.pendingJoinCode = inviteCode; // 아이디부터 만든 뒤 초대 확인
       else setTimeout(() => openJoinConfirm(inviteCode), 350);
-    } else if (savedRoom && wallet.accounts().length > 0) {
-      // 이전에 들어와 있던 온라인 방으로 자동 복귀 (#16)
+    } else if (savedRoom && savedRoom.autoRestore !== false && wallet.accounts().length > 0) {
+      // 이전에 들어와 있던 온라인 방으로 자동 복귀 (#16 · fcr-v16: 자동 복귀가 한 번 실패한 방은 건너뛴다 — 수동 배너로만 복귀)
       setTimeout(() => restoreSavedRoom(savedRoom), 700);
     }
   });

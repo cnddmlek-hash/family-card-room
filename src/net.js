@@ -18,16 +18,19 @@ function netErr(code, message) {
  * WS 연결 하나를 열고, 서버 메시지를 dispatcher 로 넘긴다.
  * 반환: conn { isOpen, send, relay, sendState, leave, close, waitFor, code, joined, roomInfo, you, ws }
  */
-export function openRoomSocket(handlers = {}) {
+export function openRoomSocket(handlers = {}, opts = {}) {
   return new Promise((resolve, reject) => {
     const url = api.wsUrl();
     if (!url) { reject(netErr('offline', '서버 주소가 없어요.')); return; }
+    const openTimeoutMs = Number(opts.openTimeoutMs) > 0 ? Number(opts.openTimeoutMs) : OPEN_TIMEOUT_MS;
+    const signal = opts.signal || null;
+    if (signal && signal.aborted) { reject(netErr('cancelled', '취소했어요.')); return; }
     let ws;
     try { ws = new WebSocket(url); } catch (e) { reject(netErr('ws-failed', '실시간 연결을 만들지 못했어요.')); return; }
 
     let opened = false;
     let settled = false;
-    const waiters = []; // { type, resolve, reject, timer }
+    const waiters = []; // { type, resolve, reject, timer, cleanup }
 
     const conn = {
       ws,
@@ -51,17 +54,33 @@ export function openRoomSocket(handlers = {}) {
       leave() { return conn.send({ type: 'leave' }); },
       ping(ts) { return conn.send({ type: 'ping', ts: ts ?? Date.now() }); },
       close(code) { try { ws.close(code || 1000); } catch (e) { /* ignore */ } },
-      waitFor(type, sendFn, timeoutMs = REQUEST_TIMEOUT_MS) {
+      // fcr-v16: timeoutMs · signal(취소) 지원 — 취소하면 대기 중인 요청을 즉시 'cancelled'로 실패시킨다
+      waitFor(type, sendFn, timeoutMs = REQUEST_TIMEOUT_MS, waitSignal) {
         return new Promise((res, rej) => {
-          const w = { type, resolve: res, reject: rej, timer: null };
+          if (waitSignal && waitSignal.aborted) { rej(netErr('cancelled', '취소했어요.')); return; }
+          const w = { type, resolve: res, reject: rej, timer: null, cleanup: null };
+          const onAbort = () => {
+            const i = waiters.indexOf(w);
+            if (i >= 0) waiters.splice(i, 1);
+            clearTimeout(w.timer);
+            rej(netErr('cancelled', '취소했어요.'));
+          };
+          if (waitSignal) {
+            w.cleanup = () => { try { waitSignal.removeEventListener('abort', onAbort); } catch (e) { /* ignore */ } };
+            waitSignal.addEventListener('abort', onAbort, { once: true });
+          }
           w.timer = setTimeout(() => {
             const i = waiters.indexOf(w);
             if (i >= 0) waiters.splice(i, 1);
+            if (w.cleanup) w.cleanup();
             rej(netErr('timeout', '서버 응답 시간이 초과됐어요.'));
           }, timeoutMs);
           waiters.push(w);
           try { if (sendFn) sendFn(); }
-          catch (e) { const i = waiters.indexOf(w); if (i >= 0) waiters.splice(i, 1); clearTimeout(w.timer); rej(e); }
+          catch (e) {
+            const i = waiters.indexOf(w); if (i >= 0) waiters.splice(i, 1);
+            clearTimeout(w.timer); if (w.cleanup) w.cleanup(); rej(e);
+          }
         });
       },
     };
@@ -71,16 +90,44 @@ export function openRoomSocket(handlers = {}) {
       settled = true;
       try { ws.close(); } catch (e) { /* ignore */ }
       reject(netErr('timeout', '서버 연결 시간이 초과됐어요.'));
-    }, OPEN_TIMEOUT_MS);
+    }, openTimeoutMs);
+
+    function rejectAllWaiters(err) {
+      while (waiters.length) {
+        const w = waiters.shift();
+        clearTimeout(w.timer);
+        if (w.cleanup) w.cleanup();
+        w.reject(err);
+      }
+    }
+
+    // 취소(abort) — 열려 있거나 열리는 중인 소켓을 닫고 대기 요청을 즉시 실패시킨다
+    const onAbort = () => {
+      if (!settled) {
+        settled = true; clearTimeout(openTimer);
+        try { ws.close(); } catch (e) { /* ignore */ }
+        rejectAllWaiters(netErr('cancelled', '취소했어요.'));
+        reject(netErr('cancelled', '취소했어요.'));
+      } else {
+        rejectAllWaiters(netErr('cancelled', '취소했어요.'));
+        try { ws.close(); } catch (e) { /* ignore */ }
+      }
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
 
     function settleWaiters(type, msg) {
       if (!waiters.length) return false;
-      const hit = waiters.filter((w) => w.type === type);
+      // fcr-v16: 서버 오류(type:'error')는 어느 대기 요청(joined 등)이든 즉시 실패시킨다
+      //  (이전에는 w.type==='error' 대기만 찾아서 joined 대기가 10초 타임아웃까지 멈췄다)
+      const hit = type === 'error'
+        ? waiters.filter((w) => w.type === 'error' || w.type === 'joined')
+        : waiters.filter((w) => w.type === type);
       if (!hit.length) return false;
       for (const w of hit) {
         const i = waiters.indexOf(w);
         if (i >= 0) waiters.splice(i, 1);
         clearTimeout(w.timer);
+        if (w.cleanup) w.cleanup();
         if (type === 'error') w.reject(netErr(msg.code || 'error', msg.message || '서버 오류'));
         else w.resolve(msg);
       }
@@ -113,11 +160,8 @@ export function openRoomSocket(handlers = {}) {
     };
     ws.onclose = (ev) => {
       opened = false;
-      while (waiters.length) {
-        const w = waiters.shift();
-        clearTimeout(w.timer);
-        w.reject(netErr('closed', '서버 연결이 끊겼어요.'));
-      }
+      if (signal) { try { signal.removeEventListener('abort', onAbort); } catch (e) { /* ignore */ } }
+      rejectAllWaiters(netErr('closed', '서버 연결이 끊겼어요.'));
       if (!settled) {
         settled = true; clearTimeout(openTimer);
         reject(netErr('network', '서버에 연결하지 못했어요.'));
@@ -132,10 +176,11 @@ export function openRoomSocket(handlers = {}) {
 }
 
 /** 방 만들기(WS create) → { conn, joined } */
-export async function createRoomOverWs(token, handlers = {}) {
-  const conn = await openRoomSocket(handlers);
+export async function createRoomOverWs(token, handlers = {}, opts = {}) {
+  const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : REQUEST_TIMEOUT_MS;
+  const conn = await openRoomSocket(handlers, { openTimeoutMs: timeoutMs, signal: opts.signal });
   try {
-    const joined = await conn.waitFor('joined', () => conn.send({ type: 'create', token: token || api.getToken() }));
+    const joined = await conn.waitFor('joined', () => conn.send({ type: 'create', token: token || api.getToken() }), timeoutMs, opts.signal);
     conn.code = (joined.room && joined.room.code) || null;
     conn.joined = joined; conn.roomInfo = joined.room || null; conn.you = joined.you || null;
     return { conn, joined };
@@ -146,11 +191,13 @@ export async function createRoomOverWs(token, handlers = {}) {
 }
 
 /** 방 참여·재접속(WS join) → { conn, joined } */
-export async function joinRoomOverWs(code, token, handlers = {}) {
+export async function joinRoomOverWs(code, token, handlers = {}, opts = {}) {
   const room = String(code || '').trim().toUpperCase();
-  const conn = await openRoomSocket(handlers);
+  const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : REQUEST_TIMEOUT_MS;
+  const conn = await openRoomSocket(handlers, { openTimeoutMs: timeoutMs, signal: opts.signal });
   try {
-    const joined = await conn.waitFor('joined', () => conn.send({ type: 'join', room, token: token || api.getToken() }));
+    if (opts.signal && opts.signal.aborted) throw netErr('cancelled', '취소했어요.');
+    const joined = await conn.waitFor('joined', () => conn.send({ type: 'join', room, token: token || api.getToken() }), timeoutMs, opts.signal);
     conn.code = (joined.room && joined.room.code) || room;
     conn.joined = joined; conn.roomInfo = joined.room || null; conn.you = joined.you || null;
     return { conn, joined };
@@ -172,6 +219,7 @@ export function describeNetError(err) {
   if (code === 'message_too_large' || code === 'rate_limited' || code === 'RATE_LIMITED') return '전송이 너무 빠르거나 커요. 잠시 후 다시 시도해 주세요.';
   if (code === 'replaced') return '다른 기기에서 같은 계정으로 접속했어요.';
   if (code === 'timeout') return '서버 응답 시간이 초과됐어요. 잠시 후 다시 시도해 주세요.';
+  if (code === 'cancelled') return '취소했어요.';
   if (code === 'network' || code === 'ws-failed' || code === 'closed') return '인터넷 연결이 불안정해요. 잠시 후 다시 시도해 주세요.';
   return `연결에 문제가 생겼어요 (${code}). 잠시 후 다시 시도해 주세요.`;
 }

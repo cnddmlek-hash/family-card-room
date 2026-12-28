@@ -1,6 +1,6 @@
 // 가족 카드방 서비스워커 — 오프라인에서도 한 기기 모드가 돌아가도록 앱 셸을 캐시합니다.
 // 네트워크 우선(최신 코드 유지) → 실패 시 캐시 사용.
-const VERSION = 'fcr-v15';
+const VERSION = 'fcr-v16';
 const ASSETS = [
   './src/games/race.js',
   './src/games/travel.js',
